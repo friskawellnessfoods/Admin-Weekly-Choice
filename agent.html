@@ -325,6 +325,8 @@ async function load(){
   const warm = !!(cached && cached.ok && cached.found && (cached.slots||[]).length);
   if (warm){
     paintDay(cached, date);          // on screen now, no network waited on
+    const det = recallDetails(date);
+    if (det){ applyDetails(det); showRun(); }
     say('Checking for changes…');
   } else {
     busy(true, 'Loading your deliveries…');
@@ -346,6 +348,7 @@ async function load(){
     storeDay(date, r);
     paintDay(r, date);
     say('');
+    fillDetails(date);          // links + leg km, behind the list
   } catch(e){
     /* A warm list already on screen is worth more than an error in place of
        it — he can keep delivering and the marks will go up when the signal
@@ -356,6 +359,109 @@ async function load(){
       $('gateSay').textContent = 'Could not load: ' + e.message;
     }
   } finally { busy(false); }
+}
+
+/* ---------- the slow half, fetched after the list is already up ----------
+   The rider signs in, collects his parcels, and only then presses Picked up —
+   several minutes. The map links and the leg distances are the two things
+   that cost real time on the server (the Master Client List walk and the
+   whole RoadCache sheet), so they are fetched here instead of holding up the
+   list, and kept per date so the next sign-in already has them. */
+const KITCHEN = { lat: 17.452623115758335, lng: 78.41967516576499 };
+const detKey = d => 'friska_agent_det_' + d;
+let detailsDone = null;          // date whose details are already merged
+
+function recallDetails(d){
+  try { const v = localStorage.getItem(detKey(d)); return v ? JSON.parse(v) : null; }
+  catch(e){ return null; }
+}
+
+const pt5 = p => (+p.lat).toFixed(5) + ',' + (+p.lng).toFixed(5);
+
+function hav(a, b){
+  const R = 6371, t = x => x * Math.PI / 180;
+  const dLat = t(b.lat - a.lat), dLng = t(b.lng - a.lng);
+  const u = Math.sin(dLat/2)**2 +
+            Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLng/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(u));
+}
+
+/* Merge {link, coord} per slot||phone, then walk each run from the kitchen to
+   price its legs. A measured road leg is used where the cache has one; where
+   it does not, straight-line is shown rather than nothing. */
+function applyDetails(det){
+  if (!DAY || !det) return;
+  const legs = det.pairs || {};
+  (DAY.stops||[]).forEach(s=>{
+    const d = det.byStop[s.slot + '||' + s.phone];
+    if (!d) return;
+    // never replace a link the server already chose with a guess
+    if (d.link && (d.sure || !s.link)) s.link = d.link;
+    s._c = d.coord || null;
+  });
+
+  const prev = {};
+  (DAY.stops||[]).forEach(s=>{
+    const run = s.slot + '||' + String(s.route||'').trim().toLowerCase();
+    const from = prev[run] || KITCHEN;
+    if (s._c && s._c.lat != null){
+      if (pt5(from) === pt5(s._c)) s.legKm = 0;
+      else {
+        const m = legs[pt5(from) + '>' + pt5(s._c)] || legs[pt5(s._c) + '>' + pt5(from)];
+        s.legKm = Math.round((m ? m.km : hav(from, s._c)) * 10) / 10;
+      }
+      prev[run] = s._c;
+    }
+    delete s._c;
+  });
+}
+
+async function fillDetails(date){
+  if (!DAY || detailsDone === date) return;
+
+  const saved = recallDetails(date);
+  if (saved){ applyDetails(saved); detailsDone = date; showRun(); }
+
+  try {
+    const g = await api('getClientGeo', {});
+    const geo = (g && (g.geo || (g.ok && g.geo))) || {};
+    const byStop = {};
+    (DAY.stops||[]).forEach(s=>{
+      const gg = geo[s.phone] || {};
+      const loc = String(s.location||'').trim();
+      let link = '', coord = null, sure = false;
+
+      /* Pick the pin that belongs to the address actually being delivered to.
+         A client can have two addresses on file and taking whichever link
+         comes first sends the rider to the other one. We only claim a link
+         when the address matches, or when there is only one to choose from. */
+      if (loc && s.a2 && loc === s.a2){ link = gg.loc2Link||''; coord = gg.loc2||null; sure = true; }
+      else if (loc && s.a1 && loc === s.a1){ link = gg.loc1Link||''; coord = gg.loc1||null; sure = true; }
+      else if (gg.loc1Link && !gg.loc2Link){ link = gg.loc1Link; coord = gg.loc1||null; sure = true; }
+      else if (gg.loc2Link && !gg.loc1Link){ link = gg.loc2Link; coord = gg.loc2||null; sure = true; }
+      else { coord = gg.loc1 || gg.loc2 || null; }   // km only, no link claimed
+
+      byStop[s.slot + '||' + s.phone] = { link, coord, sure };
+    });
+
+    // only the points on this rider's runs, so the server filters rather than
+    // handing back the whole road cache
+    const pts = {};
+    pts[pt5(KITCHEN)] = 1;
+    Object.keys(byStop).forEach(k=>{ const c = byStop[k].coord; if (c && c.lat != null) pts[pt5(c)] = 1; });
+
+    let pairs = {};
+    try {
+      const rp = await api('getRoadPairsFor', { points: JSON.stringify(Object.keys(pts)) });
+      if (rp && rp.ok) pairs = rp.pairs || {};
+    } catch(e){}               // straight-line is a fine fallback for this
+
+    const det = { byStop, pairs };
+    try { localStorage.setItem(detKey(date), JSON.stringify(det)); } catch(e){}
+    applyDetails(det);
+    detailsDone = date;
+    showRun();
+  } catch(e){}                 // the list already works without any of this
 }
 
 /* Delivered marks made on this phone this session. A refresh that lands a
@@ -468,6 +574,22 @@ function showRun(){
   $('runBody').innerHTML = head + pick + body;
 }
 
+/* The exact pinned link arrives in the background pass. Until it does the
+   address still opens Maps correctly — far better than searching the
+   client's name, which is what this used to fall back to. */
+/* Where the rider is actually going. Order matters: the pinned link off the
+   client's record first, then the address exactly as the sheet has it.
+   Never the client's name — searching Maps for "Rishi Prasad" finds an ashram
+   in Ahmedabad, not a flat in Madhapur, and that is what the old fallback
+   did whenever a client had no pinned link. */
+function mapsFor(s){
+  if (s.link) return String(s.link).replace(/,/g,'%2C');
+  const q = String(s.location || '').trim();
+  if (q) return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+  return 'https://www.google.com/maps/search/?api=1&query=' +
+         encodeURIComponent(String(s.name || '') + ' Hyderabad');
+}
+
 function quietStop(s){
   const leg = (s.legKm || s.legKm === 0) && isFinite(s.legKm)
     ? ' <span class="leg">(' + s.legKm + ' km)</span>' : '';
@@ -480,8 +602,7 @@ function quietStop(s){
 
 function liveStop(s, state){
   const i = DAY.stops.indexOf(s);
-  const link = s.link ? String(s.link).replace(/,/g,'%2C')
-    : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.name);
+  const link = mapsFor(s);
   const leg = (s.legKm || s.legKm === 0) && isFinite(s.legKm)
     ? ' <span class="leg">(' + s.legKm + ' km)</span>' : '';
 
