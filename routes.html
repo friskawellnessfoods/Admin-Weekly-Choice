@@ -175,6 +175,45 @@
   .rgrip button:disabled{ opacity:.22; cursor:default; }
   .rgrip .dots{ color:var(--ink-3); opacity:.5; font-size:12px; letter-spacing:-2px; line-height:1; }
   .rhead > .rtitle, .rhead > .facts{ min-width:0; }
+  .rep{ background:var(--surface); border:1px solid var(--rule); border-radius:11px;
+    padding:11px 13px; margin-bottom:8px; }
+  .rep.porter{ border-color:var(--porter); }
+  .repn{ font-size:15.5px; font-weight:700; letter-spacing:-.01em; }
+  .repd{ font-size:12.5px; color:var(--ink-3); margin-top:2px; }
+  .repf{ display:flex; gap:16px; margin-top:8px; font-size:13.5px; color:var(--ink-2);
+    flex-wrap:wrap; }
+  .repf b{ color:var(--ink); font-size:15px; }
+  .reptot{ margin-top:12px; padding-top:11px; border-top:1px solid var(--rule);
+    font-size:13.5px; color:var(--ink-2); }
+  .reptot b{ color:var(--ink); }
+
+  .trk{ border:1px solid var(--rule); border-radius:12px; background:var(--surface);
+    padding:12px 13px; margin-bottom:10px; border-left:4px solid var(--rule); }
+  .trk.go{ border-left-color:var(--signal); }
+  .trk.all{ border-left-color:var(--signal); background:var(--tint); }
+  .trk.wait{ border-left-color:var(--warn,#a4620a); }
+  .trk.none{ border-left-color:var(--alarm,#c2282c); }
+  .trk.porter{ border-left-color:var(--porter); }
+  .trkhead{ display:flex; align-items:flex-start; justify-content:space-between; gap:10px;
+    margin-bottom:7px; font-size:15.5px; }
+  .trksub{ font-size:12.5px; color:var(--ink-3); font-weight:500; margin-top:1px; }
+  .trkcount{ flex:none; font-size:15px; font-weight:700; color:var(--ink); }
+  .trknone{ font-size:13px; color:var(--ink-2); line-height:1.5; }
+  .trkbar{ font-size:12.5px; color:var(--ink-2); margin-bottom:9px; }
+  .trkbar b{ color:var(--ink); }
+  .trkmeter{ height:7px; border-radius:99px; background:var(--rule-2); margin-top:7px; overflow:hidden; }
+  .trkmeter i{ display:block; height:100%; background:var(--signal); transition:width .3s; }
+  .trkrow{ display:flex; align-items:center; gap:9px; padding:7px 9px; background:var(--surface);
+    border:1px solid var(--rule); border-radius:8px; margin-bottom:5px; font-size:13.5px; }
+  .trkrow.on{ border-color:var(--signal); background:var(--signal-bg,#e8f5f2); }
+  .trkrow .tn{ flex:none; width:22px; height:22px; border-radius:6px; background:var(--ink);
+    color:#fff; font-size:11.5px; font-weight:700; display:flex; align-items:center;
+    justify-content:center; }
+  .trkrow.on .tn{ background:var(--signal); }
+  .trkrow .tnm{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .trkrow .tat{ flex:none; font-size:12px; color:var(--ink-3); font-weight:600; }
+  .trkrow.on .tat{ color:var(--signal); }
+
   .namedrop{ flex:none; border:1px solid var(--rule); background:var(--surface);
     color:var(--ink-2); width:26px; height:26px; border-radius:7px; cursor:pointer;
     font-size:10px; line-height:1; padding:0; }
@@ -390,6 +429,8 @@
   <div class="gatetop">
     <button class="gbtn" id="ridersBtn2">Riders</button>
     <button class="gbtn" id="advToggle2">Limits</button>
+    <button class="gbtn" id="trackBtn2">Track</button>
+    <button class="gbtn" id="reportBtn2">Report</button>
   </div>
   <div class="mark">
     <img src="logo.png" alt="Friska">
@@ -523,6 +564,39 @@
 </div>
 
 <!-- riders -->
+<div class="sheet" id="track">
+  <div class="veil" onclick="closeSheet('track')"></div>
+  <div class="card">
+    <div class="grip"></div>
+    <h3>Where everyone is</h3>
+    <div class="rrow">
+      <input type="date" id="trkDate">
+      <button class="btn go sm" id="runTrack">Check</button>
+    </div>
+    <div class="why" style="margin:8px 0 14px">Every route saved for that day, and what
+      each rider has pressed so far.</div>
+    <div id="trkSay" class="why" style="margin:0 0 10px"></div>
+    <div id="trkBody"></div>
+  </div>
+</div>
+
+<div class="sheet" id="report">
+  <div class="veil" onclick="closeSheet('report')"></div>
+  <div class="card">
+    <div class="grip"></div>
+    <h3>Rider report</h3>
+    <div class="rrow">
+      <input type="date" id="repFrom">
+      <input type="date" id="repTo">
+      <button class="btn go sm" id="runReport">Run</button>
+    </div>
+    <div class="why" style="margin:8px 0 14px">Parcels and distance per rider, from the
+      routes saved for those days. Pay uses the rates in Limits.</div>
+    <div id="repSay" class="why" style="margin:0 0 10px"></div>
+    <div id="repBody"></div>
+  </div>
+</div>
+
 <div class="sheet" id="riders">
   <div class="veil" onclick="closeSheet('riders')"></div>
   <div class="card">
@@ -768,6 +842,22 @@ $('saveRiders').addEventListener('click', async ()=>{
 $('advToggle').addEventListener('click', ()=>{ $('agents2').value = $('agents').value; openSheet('adv'); });
 $('advToggle2').addEventListener('click', ()=>{ $('agents2').value = $('agents').value; openSheet('adv'); });
 $('ridersBtn2').addEventListener('click', ()=>openSheet('riders'));
+$('trackBtn2').addEventListener('click', ()=>{
+  if (!$('trkDate').value) $('trkDate').value = $('date').value;
+  wireDatePickers($('track'));
+  openSheet('track');
+  if (!trkRows) runTrack();          // the answer, not an empty form
+});
+$('runTrack').addEventListener('click', runTrack);
+
+$('reportBtn2').addEventListener('click', ()=>{
+  const d = $('date').value;
+  if (!$('repFrom').value) $('repFrom').value = d;
+  if (!$('repTo').value)   $('repTo').value   = d;
+  wireDatePickers($('report'));     // tap anywhere on the box opens the calendar
+  openSheet('report');
+});
+$('runReport').addEventListener('click', runReport);
 
 /* ---------- is there already a saved copy of this day? ----------
  * Asked the moment a date is picked, so the first screen can offer the right
@@ -2786,24 +2876,7 @@ function renderSummary(){
     '<div class="hint">Self-pickup belongs here. Anything else needs its location fixed in Master.</div></div>'
   ) : '';
 
-  $('pool').innerHTML = unassigned.length ? (
-    '<div class="panel info"><h3>'+unassigned.length+' waiting to be placed</h3>'+
-    '<div class="hint" style="margin-bottom:10px">These will not be saved. Send each one to a route.</div>'+
-    unassigned.slice().sort((a,b)=>roadPair(KITCHEN,a.coord).km-roadPair(KITCHEN,b.coord).km)
-      .map(c=>'<div class="stop"><div class="sbody">'+
-        '<div class="sname">'+esc(c.name)+'</div>'+
-        '<div class="saddr">'+esc(c.slot||'')+' &nbsp; '+esc(c.location||'')+'</div>'+
-        '<div style="margin-top:7px;display:flex;gap:7px;flex-wrap:wrap">'+
-          '<select onchange="assignFromPool(\''+rowKey(c)+'\',this)" style="flex:1;min-width:120px">'+
-            '<option value="">Send to…</option>'+
-            routes.map((o,oi)=>o.slot!==c.slot ? ''
-              : '<option value="'+oi+'">'+esc(o.name)+'</option>').join('')+
-          '</select>'+
-          '<button class="btn line sm" onclick="poolToNewRoute(\''+c.phone+'\')">Own route</button>'+
-        '</div></div>'+
-        '<div class="skm">'+km1(roadPair(KITCHEN,c.coord).km)+' km</div></div>').join('')+
-    '</div>'
-  ) : '';
+  $('pool').innerHTML = poolHtml(null);
 
   if (!routes.length){ $('routes').innerHTML = ''; return; }
 
@@ -2859,8 +2932,34 @@ function visualIndex(i){
   return fx.concat(px).indexOf(i);
 }
 
+/* Clients with nowhere to go. Pulling the last client off a route used to
+   drop them out of sight until you navigated back to the summary — so the
+   one moment you most need to place them is the one moment you cannot see
+   them. The slot view now carries its own copy, narrowed to that slot. */
+function poolHtml(slot){
+  const mine = slot ? unassigned.filter(c=>c.slot === slot) : unassigned;
+  if (!mine.length) return '';
+  return '<div class="panel info"><h3>'+mine.length+' waiting to be placed</h3>'+
+    '<div class="hint" style="margin-bottom:10px">These will not be saved. Send each one to a route.</div>'+
+    mine.slice().sort((a,b)=>roadPair(KITCHEN,a.coord).km-roadPair(KITCHEN,b.coord).km)
+      .map(c=>'<div class="stop"><div class="sbody">'+
+        '<div class="sname">'+esc(c.name)+'</div>'+
+        '<div class="saddr">'+esc(c.slot||'')+' &nbsp; '+esc(c.location||'')+'</div>'+
+        '<div style="margin-top:7px;display:flex;gap:7px;flex-wrap:wrap">'+
+          '<select onchange="assignFromPool(\''+rowKey(c)+'\',this)" style="flex:1;min-width:120px">'+
+            '<option value="">Send to…</option>'+
+            routes.map((o,oi)=>o.slot!==c.slot ? ''
+              : '<option value="'+oi+'">'+esc(o.name)+'</option>').join('')+
+          '</select>'+
+          '<button class="btn line sm" onclick="poolToNewRoute(\''+c.phone+'\')">Own route</button>'+
+        '</div></div>'+
+        '<div class="skm">'+km1(roadPair(KITCHEN,c.coord).km)+' km</div></div>').join('')+
+  '</div>';
+}
+
 function renderSlot(){
-  $('notRouted').innerHTML = ''; $('pool').innerHTML = '';
+  $('notRouted').innerHTML = '';
+  $('pool').innerHTML = poolHtml(view.slot);
   const s = view.slot;
   /* One list, in the order you put them in. Splitting Porter into its own
      section meant the two halves of the same slot could not be compared or
@@ -2926,6 +3025,289 @@ function renderSlot(){
 /* Move a route within its slot. Deliberately no renumber() afterwards: the
    route name is the key for RouteAssign and the rider table, so shuffling the
    cards must not quietly rename anything. */
+/* ---------- what each rider actually did ----------
+   Built from the saved routes rather than a new table: RouteAssign says who
+   was on which route, RouteAgents says whose route it was, and the distance
+   is measured the same way the packer measures it, so the number in the
+   report is the number the route was planned on. Nothing new is written. */
+let repGeo = null;        // coords by phone, fetched once per session
+
+function ymdAdd(d, n){
+  const p = String(d).split('-');
+  const t = new Date(+p[0], +p[1]-1, +p[2] + n);
+  const z = v => String(v).padStart(2,'0');
+  return t.getFullYear()+'-'+z(t.getMonth()+1)+'-'+z(t.getDate());
+}
+
+function daysBetween(a, b){
+  const out = [];
+  let d = a, guard = 0;
+  while (d <= b && guard++ < 120){ out.push(d); d = ymdAdd(d, 1); }
+  return out;
+}
+
+async function runReport(){
+  const from = $('repFrom').value, to = $('repTo').value;
+  if (!from || !to){ $('repSay').textContent = 'Pick both dates.'; return; }
+  if (to < from){ $('repSay').textContent = 'The second date is before the first.'; return; }
+
+  const days = daysBetween(from, to);
+  if (!days.length){ $('repSay').textContent = 'No days in that range.'; return; }
+
+  $('runReport').disabled = true;
+  $('repBody').innerHTML = '';
+  $('repSay').textContent = 'Reading ' + days.length + plural(days.length,' day') + '…';
+
+  try {
+    // coordinates once; addresses do not move between days
+    if (!repGeo){
+      const g = await api('getClientGeo', {});
+      repGeo = (g && g.geo) || {};
+    }
+    // the same road cache the packer uses, so distances match the plan
+    if (!Object.keys(roadCache).length){
+      try {
+        const rc = await api('getRoadCache', {});
+        if (rc && rc.ok && rc.pairs) Object.assign(roadCache, rc.pairs);
+      } catch(e){}
+    }
+
+    const per = {};
+    let porterKm = 0, porterParcels = 0, porterRuns = 0, blank = 0;
+    const rk = n => String(n||'').replace(/\s+/g,' ').trim().toLowerCase();
+
+    for (let i = 0; i < days.length; i++){
+      const d = days[i];
+      $('repSay').textContent = 'Reading ' + d + ' (' + (i+1) + ' of ' + days.length + ')…';
+
+      let ra, ag;
+      try {
+        ra = await api('getRouteAssignments', { date: d });
+        ag = await api('getRouteAgents', { date: d });
+      } catch(e){ continue; }
+      if (!ra || !ra.ok || !ra.routes) continue;
+
+      const riders = (ag && ag.ok && ag.agents) || {};
+
+      Object.keys(ra.routes).forEach(name=>{
+        const list = ra.routes[name] || [];
+        if (!list.length) return;
+        const slot = String((list[0]||{}).slot || '').trim();
+
+        // rebuild the route well enough to measure it
+        const rows = list.map(e=>{
+          const ph = String(e.phone||'').replace(/\D/g,'').slice(-10);
+          const g  = repGeo[ph] || {};
+          const c  = g.loc1 || g.loc2 || null;
+          return (c && c.lat != null) ? { phone:ph, name:ph, coord:{ lat:+c.lat, lng:+c.lng } } : null;
+        }).filter(Boolean);
+
+        const m  = rows.length ? measure(rows) : { km:0, gaps:0 };
+        const km = isFinite(m.km) ? m.km : 0;
+        const parcels = list.length;
+
+        const who = riders[slot + '||' + rk(name)] || riders[rk(name)] || null;
+        const nm  = who && String(who.name||'').trim();
+
+        if (!nm){
+          if (/^P\d/i.test(name)){ porterKm += km; porterParcels += parcels; porterRuns++; }
+          else blank += parcels;
+          return;
+        }
+
+        if (!per[nm]) per[nm] = { name:nm, days:{}, routes:0, parcels:0, km:0, unpriced:0 };
+        const a = per[nm];
+        a.days[d] = true;
+        a.routes++; a.parcels += parcels; a.km += km;
+        if (m.gaps) a.unpriced += m.gaps;
+      });
+    }
+
+    renderReport(per, { porterKm, porterParcels, porterRuns, blank });
+    $('repSay').textContent = '';
+  } catch(e){
+    $('repSay').textContent = 'Could not build it: ' + e.message;
+  }
+  $('runReport').disabled = false;
+}
+
+function renderReport(per, extra){
+  const names = Object.keys(per).sort((a,b)=>per[b].parcels - per[a].parcels);
+  if (!names.length && !extra.porterRuns){
+    $('repBody').innerHTML = '<div class="fnone">No saved routes in that range.</div>';
+    return;
+  }
+
+  const costing = costingOn();
+  let totKm = 0, totP = 0, totPay = 0;
+
+  const rows = names.map(n=>{
+    const a = per[n];
+    const d = Object.keys(a.days).length;
+    /* The minimum is per day worked, same as the packer applies it. */
+    const pay = costing ? Math.max(num('minPay') * d, fixedCost(a.km, a.parcels)) : 0;
+    totKm += a.km; totP += a.parcels; totPay += pay;
+    return '<div class="rep">'+
+      '<div class="repn">'+esc(n)+'</div>'+
+      '<div class="repd">'+d+plural(d,' day')+' &middot; '+a.routes+plural(a.routes,' route')+
+        (a.unpriced ? ' &middot; <span class="hot">'+a.unpriced+' leg'+plural(a.unpriced,'')+' unpriced</span>' : '')+'</div>'+
+      '<div class="repf">'+
+        '<span><b>'+a.parcels+'</b>'+plural(a.parcels,' parcel')+'</span>'+
+        '<span><b>'+km1(a.km)+'</b> km</span>'+
+        (costing ? '<span><b>&#8377;'+Math.round(pay)+'</b></span>' : '')+
+      '</div>'+
+    '</div>';
+  }).join('');
+
+  const foot =
+    (extra.porterRuns
+      ? '<div class="rep porter"><div class="repn">Porter</div>'+
+        '<div class="repd">'+extra.porterRuns+plural(extra.porterRuns,' booking')+'</div>'+
+        '<div class="repf"><span><b>'+extra.porterParcels+'</b>'+plural(extra.porterParcels,' parcel')+'</span>'+
+          '<span><b>'+km1(extra.porterKm)+'</b> km</span>'+
+          (costing ? '<span><b>&#8377;'+Math.round(porterCost(extra.porterKm))+'</b></span>' : '')+
+        '</div></div>'
+      : '')+
+    (extra.blank
+      ? '<div class="why" style="margin:10px 0 0">'+extra.blank+plural(extra.blank,' parcel')+' sat on routes '+
+        'with no rider recorded, so they are not counted against anyone.</div>'
+      : '')+
+    '<div class="reptot">Riders total: <b>'+totP+'</b>'+plural(totP,' parcel')+' &middot; <b>'+km1(totKm)+
+      '</b> km'+(costing ? ' &middot; <b>&#8377;'+Math.round(totPay)+'</b>' : '')+'</div>';
+
+  $('repBody').innerHTML = rows + foot;
+}
+
+/* ---------- the whole day's progress, in one place ----------
+   This used to live inside each route card, which meant opening a route and
+   then opening the tracker to answer "where is everyone". It is a read-only
+   view, so it belongs beside the day rather than inside the editor: one
+   button, every route, no risk of a stray tap landing on a client list that
+   is mid-edit.
+
+   The rider's own page is still the source: one getAgentDay per rider number,
+   not per route, so a rider with three routes costs one call. Marking a
+   delivery bumps the day's status version and drops that cache, so what comes
+   back is what he has actually pressed. */
+let trkBusy = false, trkRows = null, trkWhen = '';
+
+async function runTrack(){
+  const date = $('trkDate').value;
+  if (!date){ $('trkSay').textContent = 'Pick a date.'; return; }
+
+  trkBusy = true; trkRows = null;
+  $('runTrack').disabled = true;
+  $('trkBody').innerHTML = '';
+  $('trkSay').textContent = 'Reading the day…';
+
+  try {
+    const [ra, ag] = [
+      await api('getRouteAssignments', { date }),
+      await api('getRouteAgents', { date })
+    ];
+    if (!ra || !ra.ok) throw new Error((ra && ra.message) || 'No routes saved for that date.');
+
+    const rk = n => String(n||'').replace(/\s+/g,' ').trim().toLowerCase();
+    const riders = (ag && ag.ok && ag.agents) || {};
+
+    // every route saved for the day, rider or not
+    const runs = [];
+    Object.keys(ra.routes || {}).forEach(name=>{
+      const list = ra.routes[name] || [];
+      if (!list.length) return;
+      const slot = String((list[0]||{}).slot || '').trim();
+      const who  = riders[slot + '||' + rk(name)] || riders[rk(name)] || null;
+      runs.push({ name, slot, parcels: list.length,
+                  agent: (who && String(who.name||'').trim()) || '',
+                  phone: (who && String(who.phone||'').replace(/\D/g,'').slice(-10)) || '',
+                  stops: null, pickedUp: false, pickedUpAt: '' });
+    });
+
+    if (!runs.length) throw new Error('Nothing saved for that date yet.');
+
+    // one call per rider, not per route
+    const phones = [...new Set(runs.map(r=>r.phone).filter(Boolean))];
+    const byPhone = {};
+    for (let i = 0; i < phones.length; i++){
+      $('trkSay').textContent = 'Asking rider ' + (i+1) + ' of ' + phones.length + '…';
+      try { byPhone[phones[i]] = await api('getAgentDay', { phone: phones[i], date }); }
+      catch(e){ byPhone[phones[i]] = null; }
+    }
+
+    runs.forEach(r=>{
+      const d = r.phone ? byPhone[r.phone] : null;
+      if (!d || !d.ok || !d.found) return;
+      r.stops = (d.stops||[]).filter(x=>
+        rk(x.route) === rk(r.name) && String(x.slot||'').trim() === r.slot);
+      const info = (d.slots||[]).find(x=>
+        rk(x.route) === rk(r.name) && String(x.slot||'').trim() === r.slot);
+      if (info){ r.pickedUp = !!info.pickedUp; r.pickedUpAt = info.pickedUpAt || ''; }
+    });
+
+    runs.sort((a,b)=> SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot)
+                   || a.name.localeCompare(b.name, undefined, { numeric:true }));
+    trkRows = runs;
+    const t = new Date();
+    trkWhen = String(t.getHours()).padStart(2,'0') + ':' + String(t.getMinutes()).padStart(2,'0');
+    $('trkSay').textContent = '';
+    renderTrack();
+  } catch(e){
+    $('trkSay').textContent = e.message;
+  }
+  trkBusy = false;
+  $('runTrack').disabled = false;
+}
+
+function renderTrack(){
+  if (!trkRows){ $('trkBody').innerHTML = ''; return; }
+
+  let done = 0, total = 0;
+  trkRows.forEach(r=>{ total += r.parcels; done += (r.stops||[]).filter(s=>s.delivered).length; });
+
+  const cards = trkRows.map(r=>{
+    const sm = r.stops || [];
+    const d  = sm.filter(s=>s.delivered).length;
+    const n  = sm.length || r.parcels;
+
+    let state, note;
+    /* A Porter booking has no rider by design, so it is reported, not flagged
+       — the red is reserved for one of our own routes that nobody is on. */
+    const isPorter = /^P\d/i.test(r.name);
+    if (!r.agent && isPorter){ state = 'porter'; note = 'Porter booking'; }
+    else if (!r.agent){ state = 'none'; note = 'No rider recorded for this route'; }
+    else if (!r.stops){ state = 'none'; note = esc(r.agent) + ' has nothing saved against this route'; }
+    else if (!r.pickedUp){ state = 'wait'; note = 'Not picked up yet'; }
+    else if (d >= n){ state = 'all'; note = 'All delivered'; }
+    else { state = 'go'; note = 'Picked up' + (r.pickedUpAt ? ' at ' + esc(String(r.pickedUpAt).slice(11,16)) : ''); }
+
+    return '<div class="trk '+state+'">'+
+      '<div class="trkhead">'+
+        '<div><b>'+esc(r.name)+'</b>'+
+          '<div class="trksub">'+esc(r.slot)+(r.agent ? ' &middot; '+esc(r.agent) : '')+'</div></div>'+
+        '<div class="trkcount">'+(r.stops ? d+' / '+n : n+plural(n,' parcel'))+'</div>'+
+      '</div>'+
+      '<div class="trkbar">'+esc(note)+
+        (r.stops ? '<div class="trkmeter"><i style="width:'+(n?d/n*100:0)+'%"></i></div>' : '')+
+      '</div>'+
+      (sm.length
+        ? sm.map(s=>'<div class="trkrow'+(s.delivered?' on':'')+'">'+
+            '<span class="tn">'+(s.delivered?'&#10003;':s.stop)+'</span>'+
+            '<span class="tnm">'+esc(s.name)+'</span>'+
+            '<span class="tat">'+(s.delivered
+                ? esc(String(s.at||'').slice(11,16) || 'done')
+                : 'waiting')+'</span>'+
+          '</div>').join('')
+        : '')+
+    '</div>';
+  }).join('');
+
+  $('trkBody').innerHTML =
+    '<div class="reptot" style="margin:0 0 12px;padding:0 0 11px;border-top:0;border-bottom:1px solid var(--rule)">'+
+      '<b>'+done+'</b> of <b>'+total+'</b> delivered across '+trkRows.length+
+      plural(trkRows.length,' route')+' &middot; checked '+trkWhen+'</div>'+
+    cards;
+}
+
 /* Names already on another route in this slot are shown but not tappable —
    two routes cannot share a name, and saying why beats a silent no-op. */
 function nameMenuHtml(ri){
@@ -3003,6 +3385,7 @@ function routeDetail(i){
       '<button class="btn line sm" onclick="reoptimise('+i+')">Re-order stops</button>'+
       '<button class="btn line sm" id="mergeBtn'+i+'" onclick="openMerge('+i+')">'+
         (mergeOpen===i?'Close merge':'Merge with…')+'</button>'+
+
       '<button class="btn line sm" onclick="sendAgentLink('+i+')">Send agent link</button>'+
     '</div>'+
     '<div class="acts">'+
