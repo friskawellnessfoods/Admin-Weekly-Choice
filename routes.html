@@ -183,6 +183,23 @@
   .repf{ display:flex; gap:16px; margin-top:8px; font-size:13.5px; color:var(--ink-2);
     flex-wrap:wrap; }
   .repf b{ color:var(--ink); font-size:15px; }
+  .repdays{ margin-top:10px; border-top:1px solid var(--rule-2); padding-top:8px; }
+  .repday{ margin-bottom:5px; }
+  .repdbtn{ width:100%; display:flex; align-items:center; gap:9px; cursor:pointer;
+    background:var(--tint); border:1px solid var(--rule); border-radius:9px;
+    padding:8px 10px; font:inherit; color:var(--ink); text-align:left; }
+  .repdbtn:active{ background:var(--rule-2); }
+  .repday.on .repdbtn{ border-bottom-left-radius:0; border-bottom-right-radius:0; }
+  .rdd{ font-size:13.5px; font-weight:600; flex:none; }
+  .rdm{ flex:1; font-size:12.5px; color:var(--ink-3); }
+  .rdc{ flex:none; font-size:9px; color:var(--ink-3); }
+  .repwho{ border:1px solid var(--rule); border-top:0; border-radius:0 0 9px 9px;
+    padding:8px 11px 9px; background:var(--surface); }
+  .rdrun{ font-size:12px; color:var(--ink-3); margin:6px 0 4px; }
+  .rdrun:first-child{ margin-top:0; }
+  .rdrun b{ color:var(--ink-2); }
+  .rdcli{ font-size:13.5px; padding:3px 0 3px 10px; border-left:2px solid var(--rule-2); }
+
   .reptot{ margin-top:12px; padding-top:11px; border-top:1px solid var(--rule);
     font-size:13.5px; color:var(--ink-2); }
   .reptot b{ color:var(--ink); }
@@ -2035,12 +2052,95 @@ $('load').addEventListener('click', ()=>{
   load();
 });
 
+/* ---------- a day you have already opened ----------
+   Opening a saved day costs nine sheet reads over three round trips before
+   anything is drawn, and for a past date none of it has changed since last
+   time. So the last assembled copy is painted at once and the real load runs
+   behind it. Only what is needed to draw is kept, and routes are stored as
+   phone lists and re-measured on the way back in, so nothing stale about a
+   route's shape can survive. */
+const SNAP_KEY  = d => 'friska_day_' + d;
+const SNAP_KEEP = 6;          // days of history; older ones are pruned
+
+function storeDaySnap(date){
+  try {
+    const snap = {
+      v: 2, at: Date.now(), date: date,
+      clients: clients, notRouted: notRouted, roadCache: roadCache,
+      unassigned: unassigned.map(c=>rowKey(c)),
+      routes: routes.map(r=>({ name:r.name, slot:r.slot, kind:r.kind,
+        agent:r.agent||'', agentPhone:r.agentPhone||'',
+        manualOrder:r.manualOrder||null, savedSeq:r.savedSeq||null,
+        rows:r.rows.map(x=>rowKey(x)) }))
+    };
+    const json = JSON.stringify(snap);
+    if (json.length > 2000000) return;          // too big to be worth keeping
+    localStorage.setItem(SNAP_KEY(date), json);
+
+    const mine = Object.keys(localStorage).filter(k=>k.indexOf('friska_day_') === 0);
+    if (mine.length > SNAP_KEEP){
+      mine.map(k=>{ let t = 0; try { t = (JSON.parse(localStorage.getItem(k))||{}).at || 0; } catch(e){}
+                    return { k:k, t:t }; })
+          .sort((a,b)=>a.t - b.t)
+          .slice(0, mine.length - SNAP_KEEP)
+          .forEach(o=>{ try { localStorage.removeItem(o.k); } catch(e){} });
+    }
+  } catch(e){}                                   // a full quota is not worth reporting
+}
+
+/* Rebuild enough to draw. Returns false on anything unexpected, so the
+   caller simply waits for the network copy instead. */
+function paintDaySnap(date){
+  let snap = null;
+  try { snap = JSON.parse(localStorage.getItem(SNAP_KEY(date)) || 'null'); } catch(e){ return false; }
+  if (!snap || snap.v !== 2 || !snap.routes || !snap.routes.length || !snap.clients) return false;
+
+  try {
+    clients   = snap.clients;
+    notRouted = snap.notRouted || [];
+    roadCache = snap.roadCache || {};
+    const by  = {};
+    clients.forEach(c=>{ by[rowKey(c)] = c; });
+
+    const built = snap.routes.map(r=>{
+      const rows = r.rows.map(k=>by[k]).filter(Boolean);
+      if (rows.length !== r.rows.length) throw new Error('client list moved');
+      return Object.assign({}, r, { rows:rows, m: measure(rows) });
+    });
+
+    routes       = built;
+    unassigned   = (snap.unassigned||[]).map(k=>by[k]).filter(Boolean);
+    savedForDate = date;
+    fromSaved    = true;
+    history      = [];
+    document.body.className = 'working';
+    $('undo').disabled = true;
+    $('save').disabled = false;
+    setRebuildEnabled(true);
+    applyStoredOrder();
+    markSavedFromSheet();
+    render(); renderMode();
+    return true;
+  } catch(e){
+    routes = []; unassigned = []; notRouted = [];
+    return false;
+  }
+}
+
 async function load(){
   const url = $('api').value.trim();
   if (!url){ setStatus('Paste the web app URL first.'); return; }
   $('load').disabled = true;
-  busy(true, 'Loading ' + $('date').value + '…');
-  setStatus('Loading…');
+
+  /* A day seen before goes up immediately and the refresh replaces it in
+     place. Not on a forced rebuild — that is a request to recompute. */
+  const warm = !forceRebuild && paintDaySnap($('date').value);
+  if (warm){
+    setStatus('Showing the copy you last had open. Checking for changes…');
+  } else {
+    busy(true, 'Loading ' + $('date').value + '…');
+    setStatus('Loading…');
+  }
 
   try {
     const boot = await api('getRouteBootstrap', { date: $('date').value });
@@ -2134,7 +2234,11 @@ async function load(){
     // edits included, and costs no measuring at all.
     if (!forceRebuild){
       try {
-        const sv = await api('getRouteAssignments', { date: $('date').value });
+        /* The bootstrap now carries the day's assignments, so this is only a
+           call when an older Apps Script is still deployed. */
+        const sv = boot.assignments && boot.assignments.ok
+          ? boot.assignments
+          : await api('getRouteAssignments', { date: $('date').value });
         const built = sv && sv.ok ? routesFromSaved(sv.routes || {}) : null;
         if (built && built.routes.length){
           routes = built.routes;
@@ -2158,6 +2262,7 @@ async function load(){
           rememberNames(routes.map(r=>r.name));
           applyStoredOrder();
           markSavedFromSheet();     // what is on screen now equals the sheet
+          storeDaySnap($('date').value);
           render(); renderMode();
           setStatus('Loaded ' + routes.length + ' saved routes for ' + $('date').value +
             ' (' + built.placed + ' of ' + clients.length + ' of today\'s parcels matched)' +
@@ -2184,7 +2289,12 @@ async function load(){
     $('load').disabled = false;
     return;
 
-  } catch(e){ setStatus('Could not load that day: ' + e.message); }
+  } catch(e){
+    /* A day already drawn from the snapshot is worth more than an error in
+       place of it — the routes are still correct, just not re-checked. */
+    if (warm) setStatus('Showing the copy you last had open — could not reach the sheet.');
+    else setStatus('Could not load that day: ' + e.message);
+  }
   busy(false);
   $('load').disabled = false;
 }
@@ -3031,6 +3141,8 @@ function renderSlot(){
    is measured the same way the packer measures it, so the number in the
    report is the number the route was planned on. Nothing new is written. */
 let repGeo = null;        // coords by phone, fetched once per session
+let repNames = {};        // phone -> client name, filled as days are read
+let repOpen = null;       // which "rider|date" is expanded
 
 function ymdAdd(d, n){
   const p = String(d).split('-');
@@ -3080,12 +3192,19 @@ async function runReport(){
       const d = days[i];
       $('repSay').textContent = 'Reading ' + d + ' (' + (i+1) + ' of ' + days.length + ')…';
 
-      let ra, ag;
+      let ra, ag, od;
       try {
         ra = await api('getRouteAssignments', { date: d });
         ag = await api('getRouteAgents', { date: d });
+        od = await api('getOrdersForDate', { date: d });
       } catch(e){ continue; }
       if (!ra || !ra.ok || !ra.routes) continue;
+
+      // names for that day's clients, so the breakdown reads as people
+      ((od && od.clients) || []).forEach(c=>{
+        const ph = String(c.phone||'').replace(/\D/g,'').slice(-10);
+        if (ph && c.name) repNames[ph] = String(c.name).trim();
+      });
 
       const riders = (ag && ag.ok && ag.agents) || {};
 
@@ -3117,7 +3236,18 @@ async function runReport(){
 
         if (!per[nm]) per[nm] = { name:nm, days:{}, routes:0, parcels:0, km:0, unpriced:0 };
         const a = per[nm];
-        a.days[d] = true;
+        /* Keep who was on the route, not only how many. Totals answer "what
+           do I pay him"; the names answer "which of these was mine". */
+        if (!a.days[d]) a.days[d] = { km:0, parcels:0, runs:[] };
+        a.days[d].km += km;
+        a.days[d].parcels += parcels;
+        a.days[d].runs.push({
+          route: name, slot: slot, km: km,
+          who: list.map(e=>{
+            const ph = String(e.phone||'').replace(/\D/g,'').slice(-10);
+            return { phone: ph, name: (repNames[ph] || ph) };
+          })
+        });
         a.routes++; a.parcels += parcels; a.km += km;
         if (m.gaps) a.unpriced += m.gaps;
       });
@@ -3131,7 +3261,25 @@ async function runReport(){
   $('runReport').disabled = false;
 }
 
+/* The last report, kept so expanding a day does not mean running it again. */
+let repLast = null;
+
+function repToggle(key){
+  repOpen = (repOpen === key) ? null : key;
+  if (repLast) renderReport(repLast.per, repLast.extra);
+}
+
+function dayLabel(ymd){
+  const p = String(ymd).split('-');
+  const dt = new Date(+p[0], +p[1]-1, +p[2]);
+  if (isNaN(dt)) return ymd;
+  const dw = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getDay()];
+  const mo = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][dt.getMonth()];
+  return dw + ' ' + dt.getDate() + ' ' + mo;
+}
+
 function renderReport(per, extra){
+  repLast = { per, extra };
   const names = Object.keys(per).sort((a,b)=>per[b].parcels - per[a].parcels);
   if (!names.length && !extra.porterRuns){
     $('repBody').innerHTML = '<div class="fnone">No saved routes in that range.</div>';
@@ -3143,7 +3291,8 @@ function renderReport(per, extra){
 
   const rows = names.map(n=>{
     const a = per[n];
-    const d = Object.keys(a.days).length;
+    const dayList = Object.keys(a.days).sort();
+    const d = dayList.length;
     /* The minimum is per day worked, same as the packer applies it. */
     const pay = costing ? Math.max(num('minPay') * d, fixedCost(a.km, a.parcels)) : 0;
     totKm += a.km; totP += a.parcels; totPay += pay;
@@ -3156,6 +3305,22 @@ function renderReport(per, extra){
         '<span><b>'+km1(a.km)+'</b> km</span>'+
         (costing ? '<span><b>&#8377;'+Math.round(pay)+'</b></span>' : '')+
       '</div>'+
+      '<div class="repdays">'+ dayList.map(dd=>{
+        const o = a.days[dd], key = n + '|' + dd, isOn = repOpen === key;
+        return '<div class="repday'+(isOn?' on':'')+'">'+
+            '<button class="repdbtn" onclick="repToggle(\''+esc(key).replace(/'/g,"\\'")+'\')">'+
+              '<span class="rdd">'+esc(dayLabel(dd))+'</span>'+
+              '<span class="rdm">'+o.parcels+plural(o.parcels,' parcel')+
+                ' &middot; '+km1(o.km)+' km</span>'+
+              '<span class="rdc">'+(isOn?'&#9650;':'&#9660;')+'</span>'+
+            '</button>'+
+            (isOn ? '<div class="repwho">'+ o.runs.map(run=>
+                '<div class="rdrun"><b>'+esc(run.route)+'</b> &middot; '+esc(run.slot)+
+                  ' &middot; '+km1(run.km)+' km</div>'+
+                run.who.map(w=>'<div class="rdcli">'+esc(w.name)+'</div>').join('')
+              ).join('') +'</div>' : '')+
+          '</div>';
+      }).join('') +'</div>'+
     '</div>';
   }).join('');
 
