@@ -513,12 +513,15 @@ function showSlots(){
   document.body.dataset.at = 'slots';
   $('slotList').innerHTML = (DAY.slots||[]).map(s=>{
     const allDone = s.parcels && s.delivered >= s.parcels;
+    const named = (s.routes && s.routes.length ? s.routes.join(' + ') : s.route) || '—';
     return '<button class="slotcard" onclick="pickSlot(\''+esc(s.slot)+'\')">'+
       '<div class="m">'+esc(s.meal||s.slot)+'</div>'+
-      '<div class="d">'+s.route+' · '+s.parcels+plural(s.parcels,' parcel')+
+      '<div class="d">'+esc(named)+' · '+s.parcels+plural(s.parcels,' parcel')+
         (s.pickedUp ? ' · '+s.delivered+' delivered' : '')+'</div>'+
+      (s.note ? '<div class="d" style="color:var(--warn)">'+esc(s.note)+'</div>' : '')+
       '<span class="tag'+(allDone?' done':(s.pickedUp?' out':''))+'">'+
-        (allDone ? 'All delivered' : s.pickedUp ? 'Picked up' : 'Not picked up yet')+
+        (s.note ? 'Nothing to collect' : allDone ? 'All delivered'
+          : s.pickedUp ? 'Picked up' : 'Not picked up yet')+
       '</span></button>';
   }).join('');
 }
@@ -537,8 +540,12 @@ function showRun(){
   const done  = stops.filter(s=>s.delivered).length;
   const multi = (DAY.slots||[]).length > 1;
 
+  /* A bare chevron is easy to miss when you did not know there was a second
+     run to go back to. */
   $('backBtn').style.visibility = multi ? '' : 'hidden';
-  $('me3').textContent = (info.meal||info.slot) + ' · ' + info.route;
+  $('backBtn').textContent = multi ? '\u2039 Slots' : '\u2039';
+  const named = (info.routes && info.routes.length ? info.routes.join(' + ') : info.route) || '';
+  $('me3').textContent = (info.meal||info.slot) + (named ? ' · ' + named : '');
   $('sub3').textContent = prettyDay(theDate()) + ' · ' + DAY.name;
 
   /* Before pickup the banner below already gives the count, so a second card
@@ -559,6 +566,12 @@ function showRun(){
   const body = info.pickedUp
     ? stops.map((s,k)=>liveStop(s, s.delivered ? 'done' : (k===nowAt ? 'now' : 'later'))).join('')
     : stops.map(quietStop).join('');
+
+  if (info.note && !stops.length){
+    $('runBody').innerHTML = '<div class="empty">'+esc(info.note)+
+      '<br><span style="font-size:13.5px">Ask the kitchen to check this run.</span></div>';
+    return;
+  }
 
   const pick = info.pickedUp
     ? '<div class="note">Picked up'+(info.pickedUpAt ? ' at '+esc(String(info.pickedUpAt).slice(11,16)) : '')+
@@ -654,8 +667,12 @@ function pickUp(){
     toast('Could not mark picked up — press it again');
   };
 
-  api('markPickedUp', { date: DAY.date, slot: info.slot, route: info.route, undo:'false' })
-    .then(r => { info.busy = false; if (!r || !r.ok) back(); })
+  /* One slot can hold more than one route. Marking only the first left the
+     clients on the second never told their meal was on the way. */
+  const runs = (info.routes && info.routes.length) ? info.routes : [info.route];
+  Promise.all(runs.map(rt =>
+      api('markPickedUp', { date: DAY.date, slot: info.slot, route: rt, undo:'false' })))
+    .then(rs => { info.busy = false; if (rs.some(r => !r || !r.ok)) back(); })
     .catch(back);
 }
 
@@ -676,8 +693,10 @@ function undoPick(ev){
     toast('Could not undo — try again');
   };
 
-  api('markPickedUp', { date: DAY.date, slot: info.slot, route: info.route, undo:'true' })
-    .then(r => { info.busy = false; if (!r || !r.ok) back(); })
+  const runs = (info.routes && info.routes.length) ? info.routes : [info.route];
+  Promise.all(runs.map(rt =>
+      api('markPickedUp', { date: DAY.date, slot: info.slot, route: rt, undo:'true' })))
+    .then(rs => { info.busy = false; if (rs.some(r => !r || !r.ok)) back(); })
     .catch(back);
 }
 
