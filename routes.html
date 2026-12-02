@@ -2052,6 +2052,31 @@ $('load').addEventListener('click', ()=>{
   load();
 });
 
+/* Re-work the driving order once legs have been bought that were not in the
+   cache when the order was last worked out. The order comes from
+   nearest-neighbour followed by 2-opt, and 2-opt will only consider a swap
+   when BOTH replacement legs are already priced:
+
+       isFinite(roadPair(a,c).km) && isFinite(roadPair(b,d).km)
+
+   so an unpriced cross-pair silently blocks the improvement that would have
+   used it. Pricing the legs and leaving the stored order alone left a route
+   ordered on a sparser cache than the one now in hand — with every leg on
+   screen showing a real distance, which is what made it look like the
+   measurements were wrong rather than the sequence.
+   A hand-set order is left alone: that one is a decision, not a guess. */
+function reorderAfterPricing(){
+  let changed = 0;
+  routes.forEach(r=>{
+    if (r.manualOrder) return;
+    const before = inDriveOrder(r).map(x=>x.c.phone).join(',');
+    r.m = measure(r.rows);
+    const after = inDriveOrder(r).map(x=>x.c.phone).join(',');
+    if (before !== after) changed++;
+  });
+  return changed;
+}
+
 /* ---------- a day you have already opened ----------
    Opening a saved day costs nine sheet reads over three round trips before
    anything is drawn, and for a past date none of it has changed since last
@@ -2118,7 +2143,14 @@ function paintDaySnap(date){
     $('save').disabled = false;
     setRebuildEnabled(true);
     applyStoredOrder();
-    markSavedFromSheet();
+    /* Deliberately NOT markSavedFromSheet(). This copy came from this
+       browser, not from the sheet, so it cannot vouch for what the sheet
+       holds. Claiming it could was how a rider went missing: the snapshot
+       remembered the agent, the save compared against that, decided nothing
+       had changed and wrote nothing — and because the snapshot is reloaded
+       every time, it stayed wrong. savedSig stays null, so the next save
+       writes everything; the refresh behind this sets the real baseline. */
+    savedSig = null;
     render(); renderMode();
     return true;
   } catch(e){
@@ -2259,6 +2291,7 @@ async function load(){
             render();
             await measureLegs(want);
           }
+          const reordered = want.length ? reorderAfterPricing() : 0;
           rememberNames(routes.map(r=>r.name));
           applyStoredOrder();
           markSavedFromSheet();     // what is on screen now equals the sheet
@@ -2266,7 +2299,9 @@ async function load(){
           render(); renderMode();
           setStatus('Loaded ' + routes.length + ' saved routes for ' + $('date').value +
             ' (' + built.placed + ' of ' + clients.length + ' of today\'s parcels matched)' +
-            (built.extra.length ? ', ' + built.extra.length + ' new client(s) not in the saved copy' : '') + '.');
+            (built.extra.length ? ', ' + built.extra.length + ' new client(s) not in the saved copy' : '') + '.' +
+            (reordered ? '  ' + reordered + plural(reordered,' route') + ' re-ordered now the '
+                       + 'missing legs are priced — save to keep the new order.' : ''));
           $('load').disabled = false;
           busy(false);
           return;
@@ -2363,7 +2398,11 @@ function buildAndRender(){
     if (!toppedUp){
       toppedUp = true;
       busy(true, 'Pricing the last ' + inner.length + plural(inner.length,' leg') + '…');
-      measureLegs(inner).then(()=>{ busyText('Working out the routes…'); finishBuild(newlyZoned); });
+      measureLegs(inner).then(()=>{
+        busyText('Working out the routes…');
+        reorderAfterPricing();     // the shape is fixed, but the order can still improve
+        finishBuild(newlyZoned);
+      });
       return;
     }
   }
@@ -2550,7 +2589,7 @@ $('save').addEventListener('click', async () => {
   busy(true, dirty.length
     ? 'Saving ' + dirty.length + plural(dirty.length,' changed route') + '…'
     : 'Saving the riders…');
-  let ok=0, fail=0;
+  let ok=0, fail=0, routeErr = '';
   try {
     let done = 0;
     for (const r of dirty){
@@ -2562,16 +2601,22 @@ $('save').addEventListener('click', async () => {
          re-ordering on screen could not fix it because the reorder lives in
          manualOrder, which r.rows knows nothing about. Send what is drawn. */
       const seq = inDriveOrder(r).map(x=>x.c.phone);
-      const res = await api('saveRouteAssignment', {
-        date, slot: r.slot, route: r.name, phones: seq.join(',')
-      });
-      if (res && res.ok) ok++; else fail++;
+      /* One bad route must not take the rest of the save with it. This loop
+         used to throw straight past the rider write below, so a single
+         dropped request meant no riders were recorded for the day at all. */
+      try {
+        const res = await api('saveRouteAssignment', {
+          date, slot: r.slot, route: r.name, phones: seq.join(',')
+        });
+        if (res && res.ok) ok++; else { fail++; routeErr = (res && res.message) || 'rejected'; }
+      } catch(e){ fail++; routeErr = e.message; }
     }
 
     // the kitchen board reads DeliveryAgents; only touch the ones that moved
     for (const r of agentMoved){
       if (!r.agent) continue;
-      await api('saveDeliveryAgent', { route:r.name, name:r.agent, agentPhone:r.agentPhone||'' });
+      try { await api('saveDeliveryAgent', { route:r.name, name:r.agent, agentPhone:r.agentPhone||'' }); }
+      catch(e){}          // the kitchen board is a convenience, not the record
     }
 
     /* The riders for this day go in one call, which REPLACES everything
@@ -2579,11 +2624,24 @@ $('save').addEventListener('click', async () => {
        deleted route's rider behind, and that ghost is what the rider app
        and the client app were picking up. */
     busyText('Saving the riders…');
-    await api('saveRouteAgents', { date, list: JSON.stringify(
-      routes.filter(r=>r.agent).map(r=>({
-        slot: r.slot, route: r.name, name: r.agent, phone: r.agentPhone || ''
-      })))
-    });
+    const riderList = routes.filter(r=>r.agent).map(r=>({
+      slot: r.slot, route: r.name, name: r.agent, phone: r.agentPhone || ''
+    }));
+    /* The server tells us how many rows it actually wrote. Ignoring that is
+       how a day ended with no riders and a cheerful "Saved" on screen. */
+    let riderSaved = null, riderErr = '';
+    try {
+      const rr = await api('saveRouteAgents', { date, list: JSON.stringify(riderList) });
+      if (rr && rr.ok) riderSaved = rr.saved;
+      else riderErr = (rr && rr.message) || 'the rider write was rejected';
+    } catch(e){ riderErr = e.message; }
+
+    if (riderList.length && riderSaved === 0){
+      riderErr = 'the sheet accepted the call but wrote no rider rows';
+    }
+    if (!riderList.length && routes.length){
+      riderErr = 'no rider is set on any route, so nothing was written';
+    }
     /* Read the day back and prove it landed. Riders are written in one call
        that always runs, while route rows are only written when something
        changed — so a route that was skipped, rejected, or never in the sheet
@@ -2591,11 +2649,12 @@ $('save').addEventListener('click', async () => {
        opened an empty list. That surfaced hours later at the door. Checking
        here costs one read and names the problem while you are still looking
        at the screen. */
-    let unsure = [];
+    const rk = n => String(n||'').replace(/\s+/g,' ').trim().toLowerCase();
+    let unsure = [], riderless = [], verified = true, verifyErr = '';
     try {
       const chk = await api('getRouteAssignments', { date });
+      if (!chk || !chk.ok) { verified = false; verifyErr = (chk && chk.message) || 'the sheet could not be read back'; }
       if (chk && chk.ok){
-        const rk = n => String(n||'').replace(/\s+/g,' ').trim().toLowerCase();
         const have = {};
         Object.keys(chk.routes || {}).forEach(n=>{
           have[rk(n)] = new Set((chk.routes[n]||[])
@@ -2606,20 +2665,63 @@ $('save').addEventListener('click', async () => {
           return !got || r.rows.some(x=>!got.has(x.phone));
         });
       }
-    } catch(e){}   // a failed check is not a failed save; stay quiet
+      /* And the riders. Checking only the routes let a day end with every
+         client saved and nobody assigned to deliver them — the rider signs
+         in and is told there is nothing for his number. */
+      const ra = await api('getRouteAgents', { date });
+      if (!ra || !ra.ok){
+        verified = false;
+        verifyErr = verifyErr || (ra && ra.message) || 'the riders could not be read back';
+      }
+      if (ra && ra.ok){
+        const got = ra.agents || {};
+        riderless = routes.filter(r=>{
+          if (!r.agent) return false;
+          const e = got[r.slot + '||' + rk(r.name)] || got[rk(r.name)];
+          return !e || String(e.name||'').trim() !== String(r.agent).trim();
+        });
+      }
+    } catch(e){ verified = false; verifyErr = e.message; }
+    /* A check that did not run proves nothing. It used to be swallowed here,
+       and because markAllSaved() ran anyway the day went clean: Save then
+       answered "Nothing has changed since the last save" and refused to try
+       again, so a write that never landed could never be retried. The read
+       most likely to fail is the one taken moments after a save that was
+       itself struggling, which is exactly when it mattered. */
 
     savedForDate = date;
     fromSaved = true;
     rememberNames(routes.map(r=>r.name));   // a name you saved is one you use
     rememberOrder();
-    if (!fail) markAllSaved();
+    if (!fail && verified) markAllSaved();
     // anything the sheet does not confirm goes back to dirty so Save retries it
     unsure.forEach(r=>{ if (savedSig) delete savedSig[r.name]; });
+    riderless.forEach(r=>{ if (savedSig) delete savedSig[r.name]; });
 
-    if (unsure.length){
-      setStatus('Saved, but the sheet does not show ' +
-        unsure.map(r=>r.name).join(', ') +
-        '. The rider would get an empty list. Press Save again.');
+    if (!verified){
+      setStatus('Sent, but the sheet could not be read back to confirm it'
+              + (verifyErr ? ' — ' + verifyErr : '') + '. Nothing is marked as saved, '
+              + 'so press Save again and it will write the whole day.');
+      $('save').disabled = false;
+      busy(false);
+      return;
+    }
+
+    if (riderErr && !riderless.length){
+      setStatus('Routes saved, but ' + riderErr + '. The riders will not see this run. '
+              + 'Press Save again; if it repeats, tell me this exact message.');
+      $('save').disabled = false;
+      busy(false);
+      return;
+    }
+
+    if (unsure.length || riderless.length){
+      setStatus(
+        (unsure.length ? 'The sheet does not show ' + unsure.map(r=>r.name).join(', ') + '. ' : '') +
+        (riderless.length ? 'No rider recorded against ' + riderless.map(r=>r.name).join(', ') +
+                            ' — they would not see this run. ' : '') +
+        (fail ? '(' + routeErr + ') ' : '') +
+        'Press Save again.');
       $('save').disabled = false;
       busy(false);
       return;
@@ -2629,6 +2731,7 @@ $('save').addEventListener('click', async () => {
       (dirty.length ? 'Saved ' + ok + plural(ok,' route') : 'Riders saved')
       + ' for ' + date
       + (fail ? ', ' + fail + ' failed' : '')
+      + (riderSaved != null ? ' · ' + riderSaved + plural(riderSaved,' rider') + ' recorded' : '')
       + (skipped > 0 ? ' — ' + skipped + ' unchanged ' + (skipped > 1 ? 'routes were' : 'route was')
                        + ' left alone.' : '.'));
     render();

@@ -15,6 +15,9 @@
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
   <script src="config.js"></script>
   <style>
+  .remark-count{ font-weight:600; font-size:12px; color:#8b9cc2; margin-left:6px; }
+  .remark-count.over{ color:#c2282c; }
+
   :root{
     --navy:#0a1a6e;
     --navy-deep:#08155a;
@@ -905,8 +908,8 @@
   <label>Type</label>
   <input type="text" id="clientType" readonly>
 
-  <label>Remarks</label>
-  <input type="text" id="clientRemarks" readonly
+  <label>Remarks <span id="remarkCount" class="remark-count"></span></label>
+  <input type="text" id="clientRemarks" readonly maxlength="25"
          oninput="onRemarkInput(this.value)">
   <div style="display:flex; gap:16px; margin-top:8px; align-items:center;">
     <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin:0; cursor:pointer;">
@@ -993,7 +996,7 @@ let CLIENT_DELIVERY = {};
 let MASTER_REMARK = '';
 let SLOT_DEFAULTS = null;   // {"Morning":"loc","Afternoon":"loc",...} or null
 /* ========= CONFIG ========= */
-const ADMIN_MODE = true;               // admin repo = true, client repo = false
+const ADMIN_MODE = false;              // admin repo = true, client repo = false
 const CUTOFF_HOUR = 4;                // orders for a day close at 04:00 IST that morning
 const CUTOFF_ENABLED = !ADMIN_MODE;   // admin = no cutoff, client = cutoff on
 
@@ -1368,6 +1371,7 @@ async function bootClient(client, menu, phone, billing){
 
   clientRemarks.value = client.remarks || '';
   MASTER_REMARK = client.remarks || '';
+  checkRemarkLength(clientRemarks.value);
   clientRemarks.readOnly = true;   // locked until a checkbox is ticked
 
   // store original for backend
@@ -2675,6 +2679,7 @@ function renderCurrentDay(){
   const dstate = STATE[date];
   if (rb && dstate) {
     rb.value = dstate.remark != null ? dstate.remark : MASTER_REMARK;
+    checkRemarkLength(rb.value);     // saved remarks predate the limit
     const dayCb = document.getElementById('rmDay');
     const permCb = document.getElementById('rmPerm');
     // a permanent change stays unlocked across days; a this-day edit is per-day
@@ -3644,7 +3649,56 @@ async function toggleRemarkMode(mode, cb){
   if (day) day.remarkMode = mode;
 }
 
+/* Remarks are printed on the kitchen list and read at a glance while food is
+   being packed, so they have to stay short. maxlength stops new typing at the
+   limit, but it says nothing about a remark already saved against the client
+   or the day — those arrive from the sheet and can be any length, so they are
+   checked whenever the box is filled. */
+const REMARK_MAX = 25;
+const remarkWarned = new Set();      // one warning per distinct text, not per date
+
+function remarkCount(val){
+  const el = document.getElementById('remarkCount');
+  if (!el) return;
+  const n = String(val || '').length;
+  el.textContent = n ? n + '/' + REMARK_MAX : '';
+  el.classList.toggle('over', n > REMARK_MAX);
+}
+
+function closeRemarkLong(){
+  const m = document.getElementById('remarkLongModal');
+  if (m) m.style.display = 'none';
+}
+
+/* Returns true when it warned. Only one popup per distinct remark, so moving
+   between dates with the same long remark does not nag. */
+function checkRemarkLength(val){
+  const t = String(val || '');
+  remarkCount(t);
+  if (t.length <= REMARK_MAX) return false;
+  if (remarkWarned.has(t)) return false;
+  remarkWarned.add(t);
+  const lenEl = document.getElementById('remarkLongLen');
+  const txtEl = document.getElementById('remarkLongText');
+  const m     = document.getElementById('remarkLongModal');
+  if (lenEl) lenEl.textContent = t.length;
+  if (txtEl) txtEl.textContent = t;
+  if (m) m.style.display = 'flex';
+  return true;
+}
+
 function onRemarkInput(val){
+  const box = document.getElementById('clientRemarks');
+  /* maxlength covers typing and paste in every current browser, but an
+     autofill or a programmatic set can still get past it. */
+  const whole = String(val || '');
+  if (whole.length > REMARK_MAX){
+    val = whole.slice(0, REMARK_MAX);
+    if (box) box.value = val;
+    checkRemarkLength(whole);        // warn about what they had, not the stub
+  }
+  remarkCount(val);
+
   const day = STATE[currentDate()];
   if (!day) return;
 
@@ -4027,6 +4081,25 @@ function restoreSimple(sec, drows, col, matchFn){
     </div>
   </div>
 </div>
+<div id="remarkLongModal" class="modal">
+  <div class="modal-content" style="text-align:center; padding:28px 24px 22px; max-width:380px;">
+    <div style="font-size:34px; margin-bottom:10px;">✍️</div>
+    <h3 style="margin:0 0 8px;">Remark is too long</h3>
+    <p style="font-size:14.5px; color:#445; line-height:1.55; margin:0 0 6px;">
+      Remarks can be up to <b>25 characters</b> so the kitchen can read them at a glance.
+    </p>
+    <p style="font-size:14.5px; color:#445; line-height:1.55; margin:0 0 18px;">
+      Yours is <b><span id="remarkLongLen"></span> characters</b>:
+      <span id="remarkLongText" style="display:block; margin-top:8px; padding:8px 10px;
+        background:#f4f7fc; border-radius:8px; font-style:italic; word-break:break-word;"></span>
+    </p>
+    <p style="font-size:13.5px; color:#667; line-height:1.5; margin:0 0 20px;">
+      Tick <b>This Day Remark</b> or <b>Permanent Change</b> to shorten it.
+    </p>
+    <button class="btn" style="margin-top:0;" onclick="closeRemarkLong()">OK</button>
+  </div>
+</div>
+
 <div id="permModal" class="modal">
   <div class="modal-content" style="text-align:center; padding:28px 24px 22px; max-width:380px;">
     <div style="font-size:34px; margin-bottom:10px;">📝</div>
