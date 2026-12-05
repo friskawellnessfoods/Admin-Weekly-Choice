@@ -167,6 +167,7 @@
   .imgmodal .act a.pri{background:var(--navy);color:#fff;border-color:var(--navy)}
   .billlink{color:var(--navy);font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
   .billlink.gen{text-decoration-style:dotted;color:var(--muted)}
+  .phonelink{color:#128C7E;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
 </style>
 </head>
 <body>
@@ -1544,7 +1545,7 @@ function dashRows(){
   if(!billsCache||billsCache.length<2)return [];
   const idx=billHeaderIndex(billsCache);const out=[];
   for(let i=1;i<billsCache.length;i++){const r=billsCache[i];const g=k=>{const j=idx[k];return (j===undefined||j>=r.length)?"":r[j];};
-    out.push({billNo:g("BillNo"),client:g("Client"),plan:g("Plan"),start:toDt(g("Start")),end:toDt(g("End")),grand:g("GrandTotal"),paid:String(g("PaidStatus")||"Unpaid"),url:String(g("BillUrl")||"").trim(),url2:String(g("PayLink")||"").trim()});}
+    out.push({billNo:g("BillNo"),client:g("Client"),phone:g("Phone"),plan:g("Plan"),start:toDt(g("Start")),end:toDt(g("End")),grand:g("GrandTotal"),paid:String(g("PaidStatus")||"Unpaid"),url:String(g("BillUrl")||"").trim(),url2:String(g("PayLink")||"").trim()});}
   return out;
 }
 function pillHtml(r){return `<label class="paidchk"><input type="checkbox" data-bill="${r.billNo}" ${r.paid.toLowerCase()==="paid"?"checked":""}><span>Paid</span></label>`;}
@@ -1558,6 +1559,13 @@ function bindPills(scopeId){
     catch(e){cb.checked=!cb.checked;setLocal(cb.checked?"Paid":"Unpaid");}
     finally{cb.disabled=false;}
   };});
+}
+/* Tappable phone that hands off to WhatsApp Business with no message, same route
+   the bill send uses. Blank numbers render as a dash so rows stay aligned. */
+function phoneCell(phone){
+  const raw=String(phone||"").trim();
+  if(!waPhone(raw))return `<span class="subtle">—</span>`;
+  return `<span class="phonelink" data-waphone="${raw.replace(/"/g,"&quot;")}" title="Open WhatsApp chat">${raw}</span>`;
 }
 function followTag(r,today){const expired=r.end<today,isToday=keyOf(r.end)===keyOf(today);return expired?`<span class="rowtag exp">expired</span>`:(isToday?`<span class="rowtag">today</span>`:`<span class="rowtag">${Math.round((r.end-today)/86400000)}d</span>`);}
 function renderDashboard(orders,inactiveSet){
@@ -1584,8 +1592,8 @@ function renderDashboard(orders,inactiveSet){
   follow.sort((a,b)=>a.pending-b.pending);
   if(!follow.length)el("d_followups").innerHTML=`<div class="subtle">Nothing due for renewal.</div>`;
   else{
-    el("d_followups").innerHTML=`<div style="overflow-x:auto"><table class="dtable"><thead><tr><th>Client</th><th>Status</th><th>Bill</th><th>Paid</th><th></th></tr></thead><tbody>`+
-      follow.map(r=>`<tr><td><b class="clientlink" data-name="${String(r.client).replace(/"/g,"&quot;")}" style="cursor:pointer;color:var(--navy);text-decoration:underline">${r.client}</b></td><td>${r.complete?'<span class="rowtag exp">due</span>':'<span class="rowtag">'+r.pending+'d left</span>'}</td><td>${r.url?`<a href="${r.url}" target="_blank" rel="noopener" class="billlink" title="Open the archived bill image">${r.billNo}</a>`:`<span class="billlink gen" data-genimg="${r.billNo}" title="No image yet — tap to generate and view it">${r.billNo}</span>`}</td><td>${pillHtml(r)}</td><td><button class="rm" data-followdis="${r.billNo}" data-ac="${r.activeCount}">×</button></td></tr>`).join("")+
+    el("d_followups").innerHTML=`<div style="overflow-x:auto"><table class="dtable"><thead><tr><th>Client</th><th>Phone</th><th>Status</th><th>Paid</th><th></th></tr></thead><tbody>`+
+      follow.map(r=>`<tr><td><b class="clientlink" data-name="${String(r.client).replace(/"/g,"&quot;")}" style="cursor:pointer;color:var(--navy);text-decoration:underline">${r.client}</b></td><td>${phoneCell(r.phone)}</td><td>${r.complete?'<span class="rowtag exp">due</span>':'<span class="rowtag">'+r.pending+'d left</span>'}</td><td>${pillHtml(r)}</td><td><button class="rm" data-followdis="${r.billNo}" data-ac="${r.activeCount}">×</button></td></tr>`).join("")+
       `</tbody></table></div>`;
     bindPills("d_followups");
     el("d_followups").querySelectorAll(".clientlink").forEach(nd=>{nd.onclick=()=>openRenewFor(nd.dataset.name);});
@@ -1621,13 +1629,13 @@ function applyDashFilter(){
   if(dashMonthOpen===null){dashMonthOpen={};if(keys.length)dashMonthOpen[keys[0]]=true;}
   var searching=!!q||f!=="all";
   if(!keys.length){el("d_table").innerHTML=`<div class="subtle">No bills.</div>`;return;}
-  var head=`<thead><tr>${thSort_("billNo","Bill")}${thSort_("client","Client")}${thSort_("plan","Plan")}${thSort_("start","Start")}${thSort_("end","End")}${thSort_("grand","Total")}${thSort_("paid","Status")}<th></th></tr></thead>`;
+  var head=`<thead><tr>${thSort_("billNo","Bill")}${thSort_("client","Client")}${thSort_("phone","Phone")}${thSort_("start","Start")}${thSort_("end","End")}${thSort_("grand","Total")}${thSort_("paid","Status")}<th></th></tr></thead>`;
   var html="";
   keys.forEach(function(k){
     var open=searching?true:!!dashMonthOpen[k];
     html+=`<div style="margin-top:8px"><div class="oldhead" data-mk="${k}">${open?"▾":"▸"} ${monthLabel_(k)} (${groups[k].length})</div>`+
       `<div class="monthwrap ${open?"":"hidden"}" data-mw="${k}"><div style="overflow-x:auto"><table class="dtable">${head}<tbody>`+
-      groups[k].map(r=>`<tr><td>${r.url?`<a href="${r.url}" target="_blank" rel="noopener" class="billlink" title="Open the archived bill image">${r.billNo}</a>`:`<span class="billlink gen" data-genimg="${r.billNo}" title="No image yet — tap to generate and view it">${r.billNo}</span>`}</td><td><b class="clientlink" data-name="${String(r.client).replace(/"/g,"&quot;")}" style="cursor:pointer;color:var(--navy);text-decoration:underline">${r.client}</b></td><td>${r.plan||""}</td><td>${dtstr(r.start)}</td><td>${dtstr(r.end)}</td><td>₹${money(r.grand)}</td><td>${pillHtml(r)}</td><td><div class="rowmenu" data-name="${String(r.client).replace(/"/g,"&quot;")}" data-start="${r.start?keyOf(r.start):""}" data-end="${r.end?keyOf(r.end):""}"><button class="rowmenu-btn" data-menubtn="${r.billNo}">⋮</button><div class="rowmenu-pop" data-menupop="${r.billNo}"><button class="rowmenu-item" data-busage>Check usage</button><button class="rowmenu-item" data-paylink="${r.billNo}">${r.url2?"Copy pay link":"Create pay link"}</button><button class="rowmenu-item" data-dl="${r.billNo}">Download image</button><button class="rowmenu-item danger" data-delbill="${r.billNo}">Delete bill</button></div></div></td></tr>`).join("")+
+      groups[k].map(r=>`<tr><td>${r.url?`<a href="${r.url}" target="_blank" rel="noopener" class="billlink" title="Open the archived bill image">${r.billNo}</a>`:`<span class="billlink gen" data-genimg="${r.billNo}" title="No image yet — tap to generate and view it">${r.billNo}</span>`}</td><td><b class="clientlink" data-name="${String(r.client).replace(/"/g,"&quot;")}" style="cursor:pointer;color:var(--navy);text-decoration:underline">${r.client}</b></td><td>${phoneCell(r.phone)}</td><td>${dtstr(r.start)}</td><td>${dtstr(r.end)}</td><td>₹${money(r.grand)}</td><td>${pillHtml(r)}</td><td><div class="rowmenu" data-name="${String(r.client).replace(/"/g,"&quot;")}" data-start="${r.start?keyOf(r.start):""}" data-end="${r.end?keyOf(r.end):""}"><button class="rowmenu-btn" data-menubtn="${r.billNo}">⋮</button><div class="rowmenu-pop" data-menupop="${r.billNo}"><button class="rowmenu-item" data-busage>Check usage</button><button class="rowmenu-item" data-paylink="${r.billNo}">${r.url2?"Copy pay link":"Create pay link"}</button><button class="rowmenu-item" data-dl="${r.billNo}">Download image</button><button class="rowmenu-item danger" data-delbill="${r.billNo}">Delete bill</button></div></div></td></tr>`).join("")+
       `</tbody></table></div></div></div>`;
   });
   el("d_table").innerHTML=html;
@@ -1675,6 +1683,14 @@ document.addEventListener("click",function(e){
   if(!g)return;
   e.preventDefault();e.stopPropagation();
   viewBillImage(g.dataset.genimg,g);
+});
+/* Phone columns in All bills and Follow-ups. Deliberately NOT data-wa — that
+   attribute already belongs to waAnchor's links, and both handlers would fire. */
+document.addEventListener("click",function(e){
+  const p=e.target&&e.target.closest?e.target.closest("[data-waphone]"):null;
+  if(!p)return;
+  e.preventDefault();e.stopPropagation();
+  openWa(p.dataset.waphone,"");
 });
 el("im_close").addEventListener("click",closeImgModal);
 el("im_done").addEventListener("click",closeImgModal);
