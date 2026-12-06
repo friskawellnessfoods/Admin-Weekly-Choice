@@ -224,6 +224,45 @@ cursor:pointer;
 font-family:inherit;
 }
 
+/* PDF PAGE (off-screen, A4 ratio 1240 x 1754) */
+
+.pdf-page{
+position:absolute;
+left:-99999px;
+top:0;
+width:1240px;
+height:1754px;
+box-sizing:border-box;
+padding:26px;
+display:grid;
+grid-template-columns:1fr 1fr;
+grid-template-rows:repeat(3,1fr);
+gap:22px;
+font-family:"Georgia",serif;
+color:#111;
+font-size:var(--fs,18px);
+background:#fff;   /* black & white PDF */
+}
+
+.pdf-page .day-card{
+background:#fff;
+color:#000;
+min-height:0;
+overflow:hidden;
+padding:16px 24px;
+box-shadow:none;
+display:flex;
+flex-direction:column;
+justify-content:space-between;
+}
+
+.pdf-page .day-card h2{ font-size:1.45em; margin:0; letter-spacing:4px; }
+.pdf-page .day-date{ font-size:0.8em; margin:0 0 4px; opacity:1; color:#000; }
+.pdf-page .section{ margin:0; }
+.pdf-page .label{ font-size:0.85em; margin-bottom:3px; }
+.pdf-page .dish{ font-size:1em; line-height:1.3; margin-bottom:2px; }
+.pdf-page .divider{ margin:3px 0; background:#000; }
+
 /* MOBILE */
 
 @media(max-width:900px){
@@ -507,9 +546,9 @@ if(Object.keys(weeklyMenu).length) renderMenu();
 
 /* ================= RENDER ================= */
 
-function renderMenu(dateList){
+function renderMenu(dateList, target){
 
-const grid = document.getElementById("menuGrid");
+const grid = target || document.getElementById("menuGrid");
 grid.innerHTML="";
 
 const dates = dateList || Object.keys(weeklyMenu).sort();
@@ -610,13 +649,24 @@ grid.innerHTML += card;
 }
 
 /* ================= PDF DOWNLOAD =================
-   6 days per A4 page (2 rows x 3) so long ranges stay readable.
+   Off-screen A4 page (2 cols x 3 rows = 6 days), no heading.
+   Font auto-sized to the largest that fits, image fills full A4.
 ================================================ */
 
 const DAYS_PER_PAGE = 6;
 
-function shortDate(s){
-return parseYmd(s).toLocaleDateString('en-GB',{day:'2-digit',month:'short'});
+function cardsOverflow(page){
+return [...page.querySelectorAll(".day-card")]
+.some(c => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1);
+}
+
+function fitFont(page){
+let fs = 30;
+page.style.setProperty("--fs", fs + "px");
+while(fs > 10 && cardsOverflow(page)){
+fs -= 0.5;
+page.style.setProperty("--fs", fs + "px");
+}
 }
 
 async function downloadMenuPDF(){
@@ -637,20 +687,15 @@ btn.disabled = true;
 const { jsPDF } = window.jspdf;
 const pdf = new jsPDF("p","mm","a4");
 
-const grid = document.querySelector(".menu-grid");
-grid.style.gridTemplateColumns = "repeat(3,1fr)";
-grid.style.width = "1200px";
+const page = document.createElement("div");
+page.className = "pdf-page";
+document.body.appendChild(page);
 
 const prevProtein = activeProtein;
 
 const categories = (prevProtein === "all")
-? [ {key:"all",label:"WEEKLY"} ]
-: [
-{key:"veg",label:"VEGETARIAN"},
-{key:"chicken",label:"CHICKEN"},
-{key:"egg",label:"EGG"},
-{key:"seafood",label:"SEAFOOD"}
-];
+? ["all"]
+: ["veg","chicken","egg","seafood"];
 
 const allDates = Object.keys(weeklyMenu).sort();
 const chunks = [];
@@ -658,35 +703,30 @@ for(let i=0;i<allDates.length;i+=DAYS_PER_PAGE) chunks.push(allDates.slice(i,i+D
 
 try {
 
-let page = 0;
+let n = 0;
 
 for(const cat of categories){
 
-activeProtein = cat.key;
+activeProtein = cat;
 
 for(const chunk of chunks){
 
-renderMenu(chunk);
-await new Promise(r=>setTimeout(r,400));
+renderMenu(chunk, page);
+await new Promise(r=>setTimeout(r,300));   /* let bg image + fonts settle */
+fitFont(page);
 
-const canvas = await html2canvas(grid,{ scale:2, useCORS:true });
-const imgData = canvas.toDataURL("image/png");
+const canvas = await html2canvas(page,{
+scale:2,
+useCORS:true,
+width:1240,
+height:1754,
+windowWidth:1400
+});
 
-const maxW = 200, maxH = 297 - 26 - 5;
-let w = maxW;
-let h = canvas.height * w / canvas.width;
-if(h > maxH){ h = maxH; w = canvas.width * h / canvas.height; }
-const x = (210 - w) / 2;
+if(n>0) pdf.addPage();
+n++;
 
-if(page>0) pdf.addPage();
-page++;
-
-pdf.setFontSize(22);
-pdf.text(cat.label + " MENU",105,14,{align:"center"});
-pdf.setFontSize(11);
-pdf.text(shortDate(chunk[0]) + "  -  " + shortDate(chunk[chunk.length-1]),105,21,{align:"center"});
-
-pdf.addImage(imgData,"PNG",x,26,w,h);
+pdf.addImage(canvas.toDataURL("image/jpeg",0.92),"JPEG",0,0,210,297);
 
 }
 
@@ -701,11 +741,8 @@ alert("Could not build the PDF. Please try again.");
 
 } finally {
 
-grid.style.gridTemplateColumns = "";
-grid.style.width = "";
-
+page.remove();
 activeProtein = prevProtein;
-renderMenu();
 
 text.innerText = "DOWNLOAD MENU";
 spinner.style.display = "none";
