@@ -501,8 +501,22 @@ function paintDay(r, date){
 
   // one slot means there is nothing to choose — go straight to the run
   const want = slot || recallSlot(date);
+
+  /* Remembering the slot he was last in is what stops a reload dropping him
+     onto a menu halfway through a run. But once that run is finished the
+     memory works against him: he opens the app to do the evening and lands
+     on a lunch list with every stop already ticked, and the only way out is
+     a back button he has no reason to expect. So the memory is honoured
+     until its run is done — then he gets the menu, with the finished slot
+     still there and marked. */
+  const finished = s => s && s.parcels > 0 && s.delivered >= s.parcels;
+  const wantSlot = want ? r.slots.find(s=>s.slot===want) : null;
+  const elsewhere = r.slots.some(s=>s.slot !== want && !finished(s));
+  const stale = wantSlot && finished(wantSlot) && elsewhere;
+  if (stale) rememberSlot(date, null);
+
   if (r.slots.length === 1){ slot = r.slots[0].slot; showRun(); }
-  else if (want && r.slots.some(s=>s.slot===want)){ slot = want; showRun(); }
+  else if (wantSlot && !stale){ slot = want; showRun(); }
   else showSlots();
 }
 
