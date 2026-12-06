@@ -255,6 +255,10 @@
         <div class="field"><label>Delivery distance (km) — not shown to client</label><input id="n_km" type="number" value="0" min="0" step="0.5" /></div>
         <div class="field"><label>Delivery price (₹/delivery)</label><input id="n_delprice" type="number" value="0" min="0" step="0.5" /></div>
       </div>
+      <div class="plrow hidden" id="n_delsplitRow">
+        <label class="chk"><input type="checkbox" id="n_delsplit"/>Separate delivery rate per slot</label>
+        <div class="hint">One delivery line per slot — set each rate in the Bill items table below. Saved with the bill and reused on renewal.</div>
+      </div>
     </div>
     <div class="card">
       <h2 class="sec">Bill items</h2>
@@ -424,6 +428,10 @@
           <select id="u_dur"><option value="d">2 day trial</option><option value="w">Weekly</option><option value="m" selected>1 month</option><option value="q">3 months</option></select>
         </div>
         <div class="field"><label>Delivery price (₹/delivery)</label><input id="u_delprice" type="number" value="0" min="0" step="0.5" /></div>
+      </div>
+      <div class="plrow hidden" id="u_delsplitRow">
+        <label class="chk"><input type="checkbox" id="u_delsplit"/>Separate delivery rate per slot</label>
+        <div class="hint">One line per slot, quantities from the actual per-slot delivery counts. Set each rate in the table below.</div>
       </div>
       <table class="lines" style="margin-top:14px"><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Price</th><th></th></tr></thead><tbody id="u_lines"></tbody></table>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="add-line" id="u_addmeal">+ Add meal line (GST applies)</button><button class="add-line" id="u_addline">+ Add custom line (no GST)</button></div>
@@ -682,10 +690,15 @@ function readLines(tbodyId){
   });
   return out;
 }
+/* Delivery is either one "delivery" line or, when a client is served in several slots
+   at different rates, one "delivery_<Slot>" line each. Everything that treated delivery
+   as a single line goes through here so both shapes land in the Delivery bucket. */
+function isDel(id){const s=String(id||"");return s==="delivery"||s.indexOf("delivery_")===0;}
+function delSlotOf(id){return String(id||"").indexOf("delivery_")===0?String(id).slice(9):"";}
 function computeTotals(lines,discPct,gstPct,adjustment){
   let food=0,delivery=0,other=0;const otherLines=[];
   lines.forEach(l=>{const amt=l.qty*l.rate;
-    if(l.id==="delivery")delivery+=amt;
+    if(isDel(l.id))delivery+=amt;
     else if(l.custom||l.food===false){other+=amt;if(amt)otherLines.push({label:l.label||"Custom item",amt});}  // non-GST lines, listed by their own name
     else food+=amt;});
   const discAmt=food*(discPct||0)/100;const foodAfter=food-discAmt;const gst=foodAfter*(gstPct||0)/100;
@@ -746,7 +759,7 @@ function bindStatDrill(gridId,hostId,getUsage){
 }
 function kvRow(k,v){return `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`;}
 function stripPlan(label){return label.indexOf("· ")>=0?label.split("· ").slice(1).join("· "):label;}
-function itemsReadable(lines){return lines.filter(l=>l.qty>0&&l.id!=="delivery").map(l=>`${stripPlan(l.label)} ×${l.qty}`).join(" · ");}
+function itemsReadable(lines){return lines.filter(l=>l.qty>0&&!isDel(l.id)).map(l=>`${stripPlan(l.label)} ×${l.qty}`).join(" · ");}
 
 /* ===================== NEW BILL ===================== */
 function nPlans(){return Array.from(el("n_planPanel").querySelectorAll("input:checked")).map(c=>c.value);}
@@ -756,7 +769,7 @@ function nDays(){return parseInt(el("n_days").value)||0;}
 function nPeople(){return Math.max(1,parseInt(el("n_people").value)||1);}
 function mealLabel(plan,both,onlyLunch){return `${PLAN_LABEL[plan]} · `+(both?"Lunch + Dinner":(onlyLunch?"Lunch":"Dinner"));}
 function domLines(tbodyId){const m={};readLines(tbodyId).forEach(l=>m[l.id]=l);return m;}
-function buildNewLines(resetQty,freshMains,freshJuice){
+function buildNewLines(resetQty,freshMains,freshJuice,freshDel){
   const prev=domLines("n_lines");
   const plans=nPlans(),chosen=nChosen(),dur=el("n_dur").value,days=nDays();
   const hasLunch=chosen.includes("lunch"),hasDinner=chosen.includes("dinner"),both=hasLunch&&hasDinner;
@@ -772,9 +785,20 @@ function buildNewLines(resetQty,freshMains,freshJuice){
   Object.values(prev).filter(l=>l.extra).forEach(l=>out.push(l));   // extra meal lines (2nd plan for a couple etc) — food-rated, GST applies
   Object.values(prev).filter(l=>l.custom).forEach(l=>out.push(l));
   const delprice=parseFloat(el("n_delprice").value)||0;
-  const slotNames=Array.from(el("n_slots").querySelectorAll("input:checked")).map(c=>c.value);const delLabel=slotNames.length?"Delivery · "+slotNames.join(" + "):"Delivery";
-  out.push({id:"delivery",label:delLabel,qty:days*nSlots(),rate:delprice,food:false});
+  const slotNames=Array.from(el("n_slots").querySelectorAll("input:checked")).map(c=>c.value);
+  if(nDelSplit()){   // a slot per line, each rate kept as typed unless the price box was just edited
+    slotNames.forEach(s=>{const id="delivery_"+s;out.push({id,label:"Delivery · "+s,qty:days,rate:freshDel?delprice:keepR(id,delprice),food:false});});
+  }else{
+    const delLabel=slotNames.length?"Delivery · "+slotNames.join(" + "):"Delivery";
+    out.push({id:"delivery",label:delLabel,qty:days*nSlots(),rate:delprice,food:false});
+  }
   return out;
+}
+/* Only meaningful with two or more slots; the row hides itself otherwise. */
+function nDelSplit(){const b=el("n_delsplit");return !!(b&&b.checked&&nSlots()>1);}
+function syncDelSplitRow(){
+  const row=el("n_delsplitRow");if(!row)return;
+  row.classList.toggle("hidden",nSlots()<2);
 }
 function refreshNewRates(){
   const plans=nPlans(),dur=el("n_dur").value,chosen=nChosen();const both=chosen.includes("lunch")&&chosen.includes("dinner");
@@ -789,7 +813,7 @@ function refreshNewRates(){
   });
   renderLines("n_lines",lines);recalcNew();
 }
-function nRender(resetQty,freshMains,freshJuice){renderLines("n_lines",buildNewLines(resetQty,freshMains,freshJuice));recalcNew();}
+function nRender(resetQty,freshMains,freshJuice,freshDel){renderLines("n_lines",buildNewLines(resetQty,freshMains,freshJuice,freshDel));recalcNew();}
 function recalcNew(){renderTotals("n_totals",computeTotals(readLines("n_lines"),parseFloat(el("n_disc").value)||0,parseFloat(el("n_gst").value)||0,0));}
 function newDatesFromStart(){const s=readDate("n_start");const days=nDays();if(s){const f=nextServiceDates(addDays(s,-1),days);setDate("n_end",f[f.length-1]);}}
 function applyDuration(){const dur=el("n_dur").value;if(dur==="custom")el("n_days").removeAttribute("readonly");else{el("n_days").value=DUR_DAYS[dur];el("n_days").setAttribute("readonly","readonly");}nRender(true);refreshNewRates();newDatesFromStart();}
@@ -903,7 +927,11 @@ function renderRenew(){
   if(b.totals.snack>0)actual.push({id:"snack",label:"Snack",qty:b.totals.snack,rate:lockedRate(prev,"snack",rate(p0,dur,"snack")),food:true});
   if(b.totals.juices_total>0)actual.push({id:"juices",label:"Juices",qty:b.totals.juices_total,rate:lockedRate(prev,"juices",rate(p0,dur,"juice1")),food:true});
   if(b.totals.seafood>0)actual.push({id:"seafood",label:"Seafood add-on",qty:b.totals.seafood,rate:lockedRate(prev,"seafood",gRate("seafood")),food:true});
-  if(b.deliveries>0)actual.push({id:"delivery",label:"Delivery",qty:b.deliveries,rate:lockedRate(prev,"delivery",prevDeliveryUnit(prev)),food:false});
+  const prevDelA=(prev.lineItems||[]).filter(l=>delSlotOf(l.id));
+  if(prevDelA.length)prevDelA.forEach(l=>{      // actual deliveries counted per slot, priced at that slot's locked rate
+    const q=b.slotCounts[delSlotOf(l.id)]||0;
+    if(q>0)actual.push({id:l.id,label:l.label||("Delivery · "+delSlotOf(l.id)),qty:q,rate:l.rate,food:false});});
+  else if(b.deliveries>0)actual.push({id:"delivery",label:"Delivery",qty:b.deliveries,rate:lockedRate(prev,"delivery",prevDeliveryUnit(prev)),food:false});
   el("r_reconCard").classList.remove("hidden");renderLines("r_lines",actual);recalcRenewActual();
 
   // next bill — rebuilt from opted items + plans + carried-forward locked rates
@@ -925,7 +953,11 @@ function reconstructNextLines(prev,days,slots,op){
   if(op.seafood)out.push({id:"seafood",label:"Seafood add-on",qty:days,rate:lockedRate(prev,"seafood",gRate("seafood")),food:true});
   // carry forward any extra meal lines from the previous bill (e.g. a second plan for a couple), at their locked rate
   if(prev&&prev.lineItems&&prev.lineItems.length)prev.lineItems.filter(l=>String(l.id||"").indexOf("meal_")===0).forEach(l=>out.push({id:l.id,label:l.label,qty:l.qty,rate:l.rate,food:true,extra:true}));
-  out.push({id:"delivery",label:"Delivery",qty:days*slots,rate:prevDeliveryUnit(prev),food:false});
+  /* If the previous bill billed delivery per slot, rebuild it the same way at the
+     same locked rates. Bills made before the split have one plain "delivery" line. */
+  const prevDel=(prev&&prev.lineItems||[]).filter(l=>delSlotOf(l.id));
+  if(prevDel.length)prevDel.forEach(l=>out.push({id:l.id,label:l.label||("Delivery · "+delSlotOf(l.id)),qty:days,rate:l.rate,food:false}));
+  else out.push({id:"delivery",label:"Delivery",qty:days*slots,rate:prevDeliveryUnit(prev),food:false});
   return out;
 }
 function recalcRenewActual(){
@@ -1011,28 +1043,35 @@ function upiQrBlock(amount,note,payUrl){
       `<div class="sub">${payUrl?"UPI · card · wallet":"Any UPI app"}</div></div>`;
   }catch(e){return "";}
 }
+/* One row per delivery line, so a split bill shows each slot and its own rate.
+   Falls back to a single "Delivery" row for every bill made before the split existed. */
+function delRowsHtml(lines,t){
+  const dels=(lines||[]).filter(l=>isDel(l.id)&&l.qty>0);
+  if(!dels.length)return (t&&t.delivery>0)?`<tr><td>Delivery</td><td></td><td></td><td>${money(t.delivery)}</td></tr>`:"";
+  return dels.map(d=>`<tr><td>${d.label||"Delivery"}</td><td>${d.qty}</td><td>${d.rate?money(d.rate):""}</td><td>${money(d.qty*d.rate)}</td></tr>`).join("");
+}
 function buildInvoice(meta,lines,t){
   let rows="";
   if(meta.settle&&meta.info){
     // Settlement: show what was actually used this cycle, less what was already paid, so the balance is self-explanatory.
     const i=meta.info;
-    i.lines.filter(l=>l.id!=="delivery"&&l.food!==false&&l.qty>0).forEach(l=>{
+    i.lines.filter(l=>!isDel(l.id)&&l.food!==false&&l.qty>0).forEach(l=>{
       rows+=`<tr><td>${l.label}</td><td>${l.qty}</td><td>${l.rate?money(l.rate):""}</td><td>${money(l.qty*l.rate)}</td></tr>`;});
     if(i.t.discAmt>0)rows+=`<tr class="sub"><td>Discount (${i.discPct}%)</td><td></td><td></td><td>−${money(i.t.discAmt)}</td></tr>`;
     rows+=`<tr class="sub"><td>GST (5%, food only)</td><td></td><td></td><td>${money(i.t.gst)}</td></tr>`;
-    if(i.t.delivery>0){const dl=i.lines.find(l=>l.id==="delivery");rows+=`<tr><td>Delivery</td><td>${dl?dl.qty:""}</td><td>${dl&&dl.rate?money(dl.rate):""}</td><td>${money(i.t.delivery)}</td></tr>`;}
+    rows+=delRowsHtml(i.lines,i.t);
     rows+=`<tr class="sub"><td><b>Total for meals actually taken</b></td><td></td><td></td><td><b>${money(i.t.grand)}</b></td></tr>`;
     rows+=`<tr class="sub"><td>Less: already paid${i.billNo?` (Bill ${i.billNo})`:""}</td><td></td><td></td><td>−${money(i.paid)}</td></tr>`;
     if(i.prevAdj)rows+=`<tr class="sub"><td>Add back: carry-forward included in that bill</td><td></td><td></td><td>${i.prevAdj<0?'−':'+'}${money(Math.abs(i.prevAdj))}</td></tr>`;
     if(i.diff)rows+=`<tr class="sub"><td>Adjustment</td><td></td><td></td><td>${i.diff<0?'−':'+'}${money(Math.abs(i.diff))}</td></tr>`;
   }else{
     // GST-bearing lines (incl. added meal lines) sit above the GST row; non-GST custom lines go below Delivery.
-    const food=lines.filter(l=>l.id!=="delivery"&&l.food!==false&&!l.custom&&l.qty>0);
+    const food=lines.filter(l=>!isDel(l.id)&&l.food!==false&&!l.custom&&l.qty>0);
     food.forEach(l=>{rows+=`<tr><td>${l.label}</td><td>${l.qty}</td><td>${l.rate?money(l.rate):""}</td><td>${money(l.qty*l.rate)}</td></tr>`;});
     if(t.discAmt>0)rows+=`<tr class="sub"><td>Discount (${meta.discPct}%)</td><td></td><td></td><td>−${money(t.discAmt)}</td></tr>`;
     rows+=`<tr class="sub"><td>GST (${meta.gstPct}%, food only)</td><td></td><td></td><td>${money(t.gst)}</td></tr>`;
-    if(t.delivery>0){const dl=lines.find(l=>l.id==="delivery");rows+=`<tr><td>Delivery</td><td>${dl?dl.qty:""}</td><td>${dl&&dl.rate?money(dl.rate):""}</td><td>${money(t.delivery)}</td></tr>`;}
-    lines.filter(l=>(l.custom||l.food===false)&&l.id!=="delivery"&&l.qty>0).forEach(l=>{
+    rows+=delRowsHtml(lines,t);
+    lines.filter(l=>(l.custom||l.food===false)&&!isDel(l.id)&&l.qty>0).forEach(l=>{
       rows+=`<tr><td>${l.label}</td><td>${l.qty}</td><td>${l.rate?money(l.rate):""}</td><td>${money(l.qty*l.rate)}</td></tr>`;});
     if(t.adjustment)rows+=`<tr class="sub"><td>Prev-cycle adjustment</td><td></td><td></td><td>${t.adjustment<0?'−':'+'}${money(Math.abs(t.adjustment))}</td></tr>`;
   }
@@ -1458,6 +1497,7 @@ function resetNewBill(){
   el("n_items").querySelectorAll("input").forEach(c=>{c.checked=false;c.closest(".chk").classList.remove("on");});
   el("n_slots").querySelectorAll("input").forEach(c=>{c.checked=false;c.closest(".chk").classList.remove("on");});
   el("n_km").value=0;el("n_delprice").value=0;
+  el("n_delsplit").checked=false;syncDelSplitRow();
   el("n_disc").value=0;el("n_gst").value=5;
   el("n_billdate").value=keyOf(dateOnly(new Date()));
   el("n_lines").innerHTML="";   // drop any added meal / custom lines too
@@ -1742,9 +1782,16 @@ function buildUsageLines(keep){
   if(tt.seafood>0)out.push({id:"seafood",label:"Seafood add-on",qty:tt.seafood,rate:keepR("seafood",gRate("seafood")),food:true});
   Object.values(prev).filter(l=>l.extra).forEach(l=>out.push(l));
   Object.values(prev).filter(l=>l.custom).forEach(l=>out.push(l));
-  if(b.deliveries>0)out.push({id:"delivery",label:"Delivery",qty:b.deliveries,rate:parseFloat(el("u_delprice").value)||0,food:false});
+  const dp=parseFloat(el("u_delprice").value)||0;
+  const uslots=uDelSlots();
+  if(uDelSplit())uslots.forEach(s=>{const id="delivery_"+s;out.push({id,label:"Delivery · "+s,qty:b.slotCounts[s]||0,rate:keepR(id,dp),food:false});});
+  else if(b.deliveries>0)out.push({id:"delivery",label:"Delivery",qty:b.deliveries,rate:dp,food:false});
   return out;
 }
+/* Real slot names from the usage scan — "No slot" rows can't be priced separately. */
+function uDelSlots(){return usageCtx?Object.keys(usageCtx.u.slotCounts||{}).filter(s=>s&&s!=="No slot").sort():[];}
+function uDelSplit(){const b=el("u_delsplit");return !!(b&&b.checked&&uDelSlots().length>1);}
+function syncUDelSplitRow(){const r=el("u_delsplitRow");if(r)r.classList.toggle("hidden",uDelSlots().length<2);}
 function uRender(keep){renderLines("u_lines",buildUsageLines(keep),true);recalcUsageBill();}
 function recalcUsageBill(){if(!usageCtx)return;renderTotals("u_totals",computeTotals(readLines("u_lines"),parseFloat(el("u_disc").value)||0,parseFloat(el("u_gst").value)||0,0));}
 function openUsageBill(){
@@ -1752,6 +1799,7 @@ function openUsageBill(){
   if(!usageCtx.client){setStatus("u_status","Enter a client name.","err");return;}
   el("u_billCard").classList.remove("hidden");
   el("u_delprice").value=0;el("u_disc").value=0;el("u_gst").value=5;
+  el("u_delsplit").checked=false;syncUDelSplitRow();
   el("u_billdate").value=keyOf(dateOnly(new Date()));
   updateUPlanHead();
   uRender(false);
@@ -1845,9 +1893,10 @@ el("n_items").addEventListener("change",e=>{
   if(v==="juice1x"&&e.target.checked){const o=el("n_items").querySelector('input[value="juice2x"]');o.checked=false;o.closest(".chk").classList.remove("on");}
   e.target.closest(".chk").classList.toggle("on",e.target.checked);nRender(false,(v==="lunch"||v==="dinner"),isJuice);
 });
-el("n_slots").addEventListener("change",e=>{e.target.closest(".chk").classList.toggle("on",e.target.checked);nRender(false);});
-el("n_km").addEventListener("input",()=>{el("n_delprice").value=money((parseFloat(el("n_km").value)||0)*gRate("delivery"));nRender(false);});
-el("n_delprice").addEventListener("input",()=>nRender(false));
+el("n_slots").addEventListener("change",e=>{e.target.closest(".chk").classList.toggle("on",e.target.checked);syncDelSplitRow();nRender(false);});
+el("n_delsplit").addEventListener("change",()=>nRender(false,false,false,true));
+el("n_km").addEventListener("input",()=>{el("n_delprice").value=money((parseFloat(el("n_km").value)||0)*gRate("delivery"));nRender(false,false,false,true);});
+el("n_delprice").addEventListener("input",()=>nRender(false,false,false,true));   // the box overrides every slot rate
 el("n_disc").addEventListener("input",recalcNew);el("n_gst").addEventListener("input",recalcNew);
 bindLivePrice("n_lines",recalcNew);
 el("n_addmeal").addEventListener("click",()=>{el("n_lines").insertAdjacentHTML("beforeend",lineRowHtml({id:"meal_"+Date.now(),label:"High Protein · Lunch",qty:nDays(),rate:0,food:true,extra:true}));recalcNew();});
@@ -1940,7 +1989,8 @@ el("u_planHead").addEventListener("click",e=>{e.stopPropagation();el("u_planPane
 el("u_planPanel").addEventListener("change",()=>{updateUPlanHead();uRender(false);});
 document.addEventListener("click",e=>{if(!el("u_planSel").contains(e.target))el("u_planPanel").classList.add("hidden");});
 el("u_dur").addEventListener("change",()=>uRender(false));
-el("u_delprice").addEventListener("input",()=>uRender(true));
+el("u_delprice").addEventListener("input",()=>uRender(false));   // the box overrides every slot rate
+el("u_delsplit").addEventListener("change",()=>uRender(false));
 el("u_disc").addEventListener("input",recalcUsageBill);
 el("u_gst").addEventListener("input",recalcUsageBill);
 bindLivePrice("u_lines",recalcUsageBill);
