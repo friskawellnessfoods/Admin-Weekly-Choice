@@ -861,9 +861,18 @@
         await new Promise(r => setTimeout(r, 1200));  // let the sheet's dependent formulas recalculate
       }
 
-      await downloadKitchenPdf();   // reads the current tab checkboxes itself, via sectionOn()
+      const pdfRes = await downloadKitchenPdf();   // reads the tab checkboxes itself, via sectionOn()
+      if(!pdfRes || !pdfRes.ok){
+        finishAutoOverlay(false, pdfRes && pdfRes.message ? pdfRes.message : 'The PDF could not be built.');
+        return;
+      }
       ok = true;
-    }catch(e){ ok = false; }
+    }catch(e){
+      // the reason used to be swallowed here, which left "not working" as the
+      // only thing anyone could report
+      finishAutoOverlay(false, (e && e.message) ? e.message : 'Something went wrong.');
+      return;
+    }
     finishAutoOverlay(ok);
   }
 
@@ -1117,12 +1126,30 @@
 
   // run the Orders_Log -> Orders_Output processing (POST processLogForListDate), same as process.html.
   // The actual erase/rewrite logic lives server-side in Apps Script; this only triggers it.
+  /* Apps Script answers a broken deployment, a failed authorisation or a
+     script that will not compile with an HTML page, not JSON. res.json() then
+     throws "Unexpected token '<'" and the auto run reported "Something went
+     wrong." Read the body first and say what actually came back. */
+  async function readJson(res, what){
+    const body = await res.text();
+    try { return JSON.parse(body); }
+    catch(e){
+      const head = String(body||'').replace(/\s+/g,' ').trim().slice(0,120);
+      if(/^\s*<(!doctype|html)/i.test(body||''))
+        throw new Error((what||'The server') + ' returned a web page instead of data — '
+          + 'the Apps Script deployment is likely broken or needs re-authorising. '
+          + 'HTTP ' + res.status + '.');
+      throw new Error((what||'The server') + ' sent something unreadable (HTTP '
+        + res.status + '): ' + (head || '(empty response)'));
+    }
+  }
+
   async function runProcess(date){
     const params = new URLSearchParams();
     params.append('action', 'processLogForListDate');
     params.append('date', date);
     const res = await fetch(API, { method:'POST', body:params });
-    return await res.json();   // caller hard-stops generation unless this returns success:true
+    return await readJson(res, 'Processing');   // caller hard-stops unless success:true
   }
 
   // Prefetch every list's DATA in tab order so switching tabs and building the
@@ -1185,7 +1212,7 @@
   async function ensurePause(date){
     if(cache.pause && cache.date === date) return cache.pause;
     const res = await fetch(API + '?action=getPausedForDate&date=' + encodeURIComponent(date));
-    const data = await res.json();
+    const data = await readJson(res, 'The server');
     if(!data.success) throw new Error(data.message || 'No pause data returned');
     cache.date = date; cache.pause = data;
     return cache.pause;
@@ -1195,7 +1222,7 @@
   async function ensureMise(date){
     if(cache.mise && cache.date === date) return cache.mise;
     const res = await fetch(API + '?action=getMiseListByDate&start=' + encodeURIComponent(date) + '&end=' + encodeURIComponent(date));
-    const data = await res.json();
+    const data = await readJson(res, 'The server');
     if(!data.success) throw new Error(data.message || 'No mise data returned');
     cache.date = date; cache.mise = data;
     return cache.mise;
@@ -1205,7 +1232,7 @@
   async function ensureWorkPlan(date){
     if(cache.workplan && cache.date === date) return cache.workplan;
     const res = await fetch(API + '?action=getWorkPlanByDate&start=' + encodeURIComponent(date) + '&end=' + encodeURIComponent(date));
-    const data = await res.json();
+    const data = await readJson(res, 'The server');
     if(!data.success) throw new Error(data.message || 'No work plan data returned');
     cache.date = date; cache.workplan = data;
     return cache.workplan;
@@ -1218,7 +1245,7 @@
   async function ensureTags(date){
     if(cache.tags && cache.date === date) return cache.tags;
     const res = await fetch(API + '?action=getTagsForDate&date=' + encodeURIComponent(date));
-    const data = await res.json();
+    const data = await readJson(res, 'The server');
     if(!data.success || !data.tags) throw new Error('No tag data returned');
     cache.date = date; cache.tags = data.tags;
     return cache.tags;
@@ -1233,7 +1260,7 @@
       return cache.client;
     }
     const res = await fetch(API + '?action=getClientListForDate&date=' + encodeURIComponent(date));
-    const data = await res.json();
+    const data = await readJson(res, 'The server');
     if(!data.success || !data.rows) throw new Error('No client data returned');
     cache.date = date; cache.client = data.rows;
     await ensureNewClients(date);
@@ -1247,7 +1274,7 @@
     NEWSET = new Set(); newsetDate = null;
     try{
       const res = await fetch(API + '?action=getNewClients&date=' + encodeURIComponent(date));
-      const d = await res.json();
+      const d = await readJson(res, 'The server');
       if(d && d.ok && d.phones){ NEWSET = new Set(d.phones); newsetDate = date; }
     }catch(e){}
   }
@@ -2310,7 +2337,7 @@
       const res = await fetch(API, { method:'POST', body:new URLSearchParams({
         action:'setKitchenStatus', date:date, slot:'__DAY__', route:'__ALL__', status:'Cooking'
       })});
-      const d = await res.json();
+      const d = await readJson(res, 'The server');
       if(d && d.ok) setStatus('Kitchen List downloaded. Clients can now see Cooking.', false);
       else setStatus('PDF saved, but Cooking status failed: ' + JSON.stringify(d), true);
     }catch(e){
@@ -2322,11 +2349,34 @@
      without building a PDF:   testCooking()                                  */
   window.testCooking = () => markCooking(todayLocalStr());
 
+  /* The auto link opens and starts work immediately, but jsPDF and
+     html2canvas are still coming down from the CDN. On a slow kitchen
+     connection the build reached this check before they landed, returned,
+     and the overlay still said "Downloaded!" — the page looked like it had
+     worked and no file ever appeared. Wait for them instead of giving up. */
+  async function waitForPdfLibs(ms){
+    const t0 = Date.now();
+    while(!(window.jspdf && window.html2canvas)){
+      if(Date.now() - t0 > ms) return false;
+      await new Promise(r => setTimeout(r, 200));
+    }
+    return true;
+  }
+
+  /* Returns {ok, message} so the auto run can say what actually happened
+     rather than reporting success for a PDF that was never built. */
   async function downloadKitchenPdf(){
-    if(!guard()) return;
+    if(!guard()) return { ok:false, message:'Pick a date first.' };
     if(!window.jspdf || !window.html2canvas){
-      setStatus('PDF libraries not loaded — check your connection.', false);
-      return;
+      setOverlay('Loading the PDF tools…');
+      // the auto overlay sits on top, so it needs telling too
+      if(isAutoMode && autoLabelEl) autoLabelEl.textContent = 'Loading the PDF tools…';
+      const gotLibs = await waitForPdfLibs(25000);
+      if(isAutoMode && autoLabelEl) autoLabelEl.textContent = 'Downloading Kitchen List PDF…';
+      if(!gotLibs){
+        setStatus('PDF libraries not loaded — check your connection.', false);
+        return { ok:false, message:'The PDF tools could not be loaded — check the internet connection.' };
+      }
     }
     const date = dateEl.value;
     await holdWake();               // PDF build is the longest step — don't let the screen sleep
@@ -2338,6 +2388,7 @@
     stage.style.cssText = 'position:absolute; left:-99999px; top:0; background:#fff;';
     document.body.appendChild(stage);
 
+    let saved = false, errMsg = '';
     try{
       const needTags   = sectionOn('tags');
       const needClient = sectionOn('client');
@@ -2351,7 +2402,7 @@
         setStatus('Tick at least one list to include in the PDF.', false);
         stage.remove(); goBtn.disabled = false; pdfBtn.disabled = false; hideOverlay();
         if(!isAutoMode) dropWake();
-        return;
+        return { ok:false, message:'No lists are ticked, so there was nothing to put in the PDF.' };
       }
 
       setOverlay('Fetching data…');
@@ -2489,9 +2540,12 @@
       if(pauseCanvas) addImageFitOnePage(pdf, pauseCanvas, place, 'portrait');
 
       pdf.save('Kitchen_List_' + date + '.pdf');
+      saved = true;              // set before markCooking: a status write that
+                                 // fails must not report the PDF as failed
       setStatus('Kitchen List PDF downloaded for ' + date + '.', false);
       await markCooking(date);   // says so in the status line either way
     }catch(e){
+      if(!saved) errMsg = e.message || String(e);
       setStatus('PDF error: ' + e.message, false);
     }finally{
       stage.remove();
@@ -2499,6 +2553,7 @@
       goBtn.disabled = false; pdfBtn.disabled = false;
       hideOverlay();
     }
+    return { ok: saved, message: errMsg };
   }
 
   // place a canvas onto A4 page(s) in the given orientation, 6mm margins, slicing if too tall
