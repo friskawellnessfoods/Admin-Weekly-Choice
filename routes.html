@@ -145,6 +145,17 @@
     padding-bottom:9px; border-bottom:2px solid var(--ink); }
   .band h2{ margin:0; font-size:17px; font-weight:700; letter-spacing:-.015em; }
   .band .n{ margin-left:auto; font-size:13px; color:var(--ink-2); }
+  /* Expand / collapse the whole slot. Sits in the band so it is reachable
+     with a thumb at the top of the list instead of after a long scroll. */
+  .band .allbtn{ background:none; border:1px solid var(--rule); border-radius:8px;
+    font:inherit; font-size:12.5px; color:var(--ink-2); padding:5px 10px;
+    min-height:34px; cursor:pointer; white-space:nowrap;
+    align-self:center; margin-left:10px; touch-action:manipulation; }
+  .band .allbtn:active{ background:var(--rule-2); }
+  .band .n{ min-width:0; }
+  /* The grip dots are decoration between two arrows that already say which
+     way is which. On a phone they only make a closed card taller. */
+  @media (max-width:520px){ .rgrip .dots{ display:none; } }
 
   .rowlink{ display:block; width:100%; text-align:left; background:var(--surface);
     border:0; border-bottom:1px solid var(--rule); padding:15px 16px; cursor:pointer; }
@@ -167,10 +178,14 @@
   .rhead{ padding:13px 15px 13px 7px; cursor:pointer; user-select:none; min-height:var(--tap);
     display:flex; align-items:flex-start; gap:4px; }
   /* same grip as a stop, one level up: reorders the routes themselves */
-  .rgrip{ flex:none; width:26px; display:flex; flex-direction:column; align-items:center;
+  /* Reordering is done with a thumb, on a card that is now usually closed, so
+     the arrows have to be hittable without zooming. 34px is about the width
+     of a fingertip; the arrow glyph stays small, the target does not. */
+  .rgrip{ flex:none; width:34px; display:flex; flex-direction:column; align-items:center;
     justify-content:center; gap:1px; align-self:center; }
-  .rgrip button{ width:26px; height:23px; border:0; background:none; cursor:pointer;
-    color:var(--ink-3); font-size:10px; line-height:1; padding:0; border-radius:5px; }
+  .rgrip button{ width:34px; height:34px; border:0; background:none; cursor:pointer;
+    color:var(--ink-3); font-size:11px; line-height:1; padding:0; border-radius:7px;
+    touch-action:manipulation; }
   .rgrip button:active:not(:disabled){ background:var(--rule-2); color:var(--ink); }
   .rgrip button:disabled{ opacity:.22; cursor:default; }
   .rgrip .dots{ color:var(--ink-3); opacity:.5; font-size:12px; letter-spacing:-2px; line-height:1; }
@@ -232,8 +247,8 @@
   .trkrow.on .tat{ color:var(--signal); }
 
   .namedrop{ flex:none; border:1px solid var(--rule); background:var(--surface);
-    color:var(--ink-2); width:26px; height:26px; border-radius:7px; cursor:pointer;
-    font-size:10px; line-height:1; padding:0; }
+    color:var(--ink-2); width:32px; height:32px; border-radius:7px; cursor:pointer;
+    font-size:11px; line-height:1; padding:0; touch-action:manipulation; }
   .namedrop:active{ background:var(--rule-2); }
   .namemenu{ border-top:1px solid var(--rule); background:var(--tint);
     padding:7px 11px 9px; max-height:230px; overflow:auto; }
@@ -2296,6 +2311,7 @@ async function load(){
           applyStoredOrder();
           markSavedFromSheet();     // what is on screen now equals the sheet
           storeDaySnap($('date').value);
+          view.closed = allClosed();   // a saved day opens collapsed too
           render(); renderMode();
           setStatus('Loaded ' + routes.length + ' saved routes for ' + $('date').value +
             ' (' + built.placed + ' of ' + clients.length + ' of today\'s parcels matched)' +
@@ -2414,6 +2430,9 @@ function finishBuild(newlyZoned){
   busy(false);                      // the build is over — the one place it closes
   setRebuildEnabled(true);
   $('save').disabled = false;
+  /* A build makes new routes with new names, and a name not in the set reads
+     as open. Re-seed so a fresh day starts collapsed like any other. */
+  view.closed = allClosed();
   render(); renderMode();
 
   const short = routes.reduce((n,r)=>n + (r.gaps || 0), 0);
@@ -2950,7 +2969,24 @@ function renumber(){
    card only closes because the arrow on that card was pressed. The old single
    `open` name made this an accordion: opening one shut whichever was open,
    which is unworkable when you are scrolling a day with five routes. */
-let view = { mode:'summary', slot:null, closed:new Set() };
+/* Every card starts closed. Open, a route is roughly a screen and a half on
+   a phone, so a five-route slot opened the day on about eight screens of
+   scrolling before the first decision could be made. Closed, the whole slot
+   is one glance - name, rider, parcels, km - and only the route being worked
+   on is opened. Press the arrow on a card, or Expand all in the band. */
+function allClosed(){ return new Set(routes.map(r => r.name)); }
+
+let view = { mode:'summary', slot:null, closed:allClosed() };
+
+/* Expand all when anything is shut, collapse all when everything is open. */
+function toggleAllRoutes(){
+  const mine = routes.filter(r => r.slot === view.slot);
+  if (!mine.length) return;
+  const anyClosed = mine.some(r => view.closed.has(r.name));
+  mine.forEach(r => anyClosed ? view.closed.delete(r.name) : view.closed.add(r.name));
+  render();
+  window.scrollTo({ top:0, behavior:'smooth' });
+}
 
 /* Names this kitchen has used before, so a route can be given a name you
    already work with instead of retyping it. Kept on this device: the list is
@@ -3028,7 +3064,7 @@ function toggleMsg(name){
 }
 
 function go(mode, slot){
-  view = { mode, slot: slot==null?null:slot, closed:new Set() };
+  view = { mode, slot: slot==null?null:slot, closed:allClosed() };
   render();
   window.scrollTo({ top:0, behavior:'smooth' });
 }
@@ -3073,7 +3109,7 @@ function render(){
   renderChrome();
   document.body.classList.toggle('inslot', view.mode === 'slot' && !!view.slot);
   if (view.mode === 'slot' && view.slot) return renderSlot();
-  view = { mode:'summary', slot:null, closed:new Set() };
+  view = { mode:'summary', slot:null, closed:allClosed() };
   renderSummary();
 }
 
@@ -3227,10 +3263,16 @@ function renderSlot(){
   };
 
   const pn = idxs.filter(i=>routes[i].kind==='porter').length;
+  const shut = idxs.some(i=>view.closed.has(routes[i].name));
   $('routes').innerHTML =
     '<div class="band" style="margin-top:4px"><h2>'+esc(meal)+'</h2>'+
       '<span class="n">'+par(idxs)+' parcels'+
-        (pn ? ' \u00b7 '+pn+' Porter' : '')+'</span></div>'+
+        (pn ? ' \u00b7 '+pn+' Porter' : '')+'</span>'+
+      (idxs.length
+        ? '<button class="allbtn" onclick="toggleAllRoutes()">'+
+            (shut ? 'Expand all' : 'Collapse all')+'</button>'
+        : '')+
+    '</div>'+
     (idxs.length ? idxs.map((i,k)=>card(i, k, k===idxs.length-1)).join('')
                  : '<div class="empty">No routes in this slot.</div>');
 }
