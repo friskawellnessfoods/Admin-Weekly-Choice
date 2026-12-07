@@ -160,21 +160,12 @@
       <input id="mapInput1" placeholder="Search address / landmark and pick">
       <div class="hint">Type and select from the list — saves a tappable map link.</div>
 
-      <label class="fld">Location 1 — route</label>
-      <select id="route1"><option value="">— No route —</option></select>
-
       <label class="fld">Location 2 (description)</label>
       <input id="location2" placeholder="Optional second address">
 
       <label class="fld">Location 2 — map pin</label>
       <input id="mapInput2" placeholder="Search address / landmark and pick">
       <div class="hint">Optional second location pin.</div>
-
-      <label class="fld">Location 2 — route</label>
-      <select id="route2"><option value="">— No route —</option></select>
-
-      <label class="fld">Delivery price</label>
-      <input id="deliveryPrice" placeholder="Per-delivery charge" inputmode="numeric">
 
       <label class="fld">Delivery slots</label>
       <div class="slot-row">
@@ -201,6 +192,9 @@
   let isSubmitting = false;
   let mapLink1 = '', mapLink2 = '';
   let MODE = 'add', editPhone = '', ALL_CLIENTS = [];
+  // routes + delivery price are no longer edited here, but an edit must not wipe
+  // what is already in cols K/L/M — so they are carried through untouched
+  let KEEP = { route1:'', route2:'', deliveryPrice:'' };
 
   document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('saveBtn').addEventListener('click', saveClient);
@@ -223,26 +217,8 @@
       cb.addEventListener('change', () => cb.closest('.slot-chip').classList.toggle('on', cb.checked));
     });
 
-    loadRoutes();
     prefetchClients();   // warm the edit list in the background
   });
-
-  // pull the routes already used in the sheet (Master Client List cols L & M) into both dropdowns
-  async function loadRoutes() {
-    try {
-      const res = await fetch(API + '?action=getRoutes');
-      const data = await res.json();
-      if (data && data.ok && Array.isArray(data.routes)) {
-        data.routes.forEach(r => {
-          ['route1', 'route2'].forEach(id => {
-            const o = document.createElement('option');
-            o.value = r; o.textContent = r;
-            document.getElementById(id).appendChild(o);
-          });
-        });
-      }
-    } catch (e) { /* leave dropdowns with just "No route" */ }
-  }
 
   // called by the Google Maps script once Places is ready
   function initMaps() {
@@ -303,9 +279,9 @@
       location2: document.getElementById('location2').value.trim(),
       mapLink1: mapLink1,
       mapLink2: mapLink2,
-      route1: document.getElementById('route1').value,
-      route2: document.getElementById('route2').value,
-      deliveryPrice: document.getElementById('deliveryPrice').value.trim(),
+      route1: (MODE === 'edit') ? KEEP.route1 : '',
+      route2: (MODE === 'edit') ? KEEP.route2 : '',
+      deliveryPrice: (MODE === 'edit') ? KEEP.deliveryPrice : '',
       morning: document.getElementById('morning').checked,
       afternoon: document.getElementById('afternoon').checked,
       evening: document.getElementById('evening').checked,
@@ -411,8 +387,7 @@
     document.getElementById('remarks').value = c.remarks || '';
     document.getElementById('location1').value = c.location1 || '';
     document.getElementById('location2').value = c.location2 || '';
-    document.getElementById('deliveryPrice').value = (c.deliveryPrice != null ? c.deliveryPrice : '');
-    ensureRouteOption('route1', c.route1); ensureRouteOption('route2', c.route2);
+    KEEP = { route1: c.route1 || '', route2: c.route2 || '', deliveryPrice: (c.deliveryPrice != null ? c.deliveryPrice : '') };
     setSlot('morning', c.morning); setSlot('afternoon', c.afternoon); setSlot('evening', c.evening);
     document.querySelectorAll('.mealType').forEach(cb => { cb.checked = ((c.type||'').indexOf(cb.value) !== -1); });
     updateMealTypeDisplay();
@@ -463,7 +438,6 @@
     btn.innerHTML = '🔑 Reset Password';
   }
   function setSlot(id, val){ const cb=document.getElementById(id); cb.checked=!!val; cb.closest('.slot-chip').classList.toggle('on', !!val); }
-  function ensureRouteOption(id, val){ const sel=document.getElementById(id); if(val && ![...sel.options].some(o=>o.value===val)){ const o=document.createElement('option'); o.value=val; o.textContent=val; sel.appendChild(o); } sel.value = val || ''; }
   function esc(x){ return String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
   function clearForm() {
@@ -471,6 +445,7 @@
     document.querySelectorAll('.card select').forEach(s => s.value = '');
     document.querySelectorAll('.slot-chip').forEach(c => c.classList.remove('on'));
     mapLink1 = ''; mapLink2 = '';
+    KEEP = { route1:'', route2:'', deliveryPrice:'' };
     updateMealTypeDisplay();
   }
 </script>
