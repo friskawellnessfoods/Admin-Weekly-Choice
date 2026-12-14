@@ -975,7 +975,28 @@
     ctCount.textContent = els.length + ' tag' + (els.length > 1 ? 's' : '') +
                           ' across ' + pages + ' page' + (pages > 1 ? 's' : '') + '.';
     ctPdfBtn.disabled = false;
+    ctLog(items);
   });
+
+  // ---- log every custom-tag batch to the Custom_Tags_Log sheet ----
+  // Same batch pressed twice in a row is logged once; any change logs again.
+  let ctLastSig = '';
+  async function ctLog(items){
+    const sig = JSON.stringify(items);
+    if(!API || sig === ctLastSig) return;
+    const base = ctCount.textContent;
+    ctCount.textContent = base + ' Saving to sheet…';
+    try{
+      const res = await fetch(API, { method:'POST', body:new URLSearchParams({
+        action:'logCustomTags', items:sig
+      })});
+      const d = await readJson(res, 'The server');
+      if(d && d.success){ ctLastSig = sig; ctCount.textContent = base + ' \u2713 Saved to sheet.'; }
+      else ctCount.textContent = base + ' \u26a0 Not saved: ' + ((d && d.message) || 'unknown error');
+    }catch(e){
+      ctCount.textContent = base + ' \u26a0 Not saved: ' + e.message;
+    }
+  }
 
   ctPdfBtn.addEventListener('click', async () => {
     if(!ctPreview.querySelector('.page')) return;
