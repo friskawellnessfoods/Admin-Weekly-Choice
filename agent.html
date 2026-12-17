@@ -723,16 +723,19 @@ function mapsFor(s){
          encodeURIComponent(String(s.name || '') + ' Hyderabad');
 }
 
-/* ---- Navigate: the next few stops as one Google Maps route ----
-   Google's own documentation caps the waypoints parameter at three on a
-   mobile browser and nine elsewhere. A link over the cap does not fail —
-   the extra stops are dropped in silence, which on a delivery run means
-   riding past a house and nobody knowing why. So the safe number is the
-   small one until it has been checked on the phones the riders actually
-   carry. If the Maps app turns out to honour nine, raise this one constant
-   and nothing else changes. */
-const MAX_WAYPOINTS = 3;
-const NAV_CHUNK     = MAX_WAYPOINTS + 1;   // the waypoints, plus the destination
+/* ---- Navigate: the rest of the run as one Google Maps route ----
+   Every remaining stop goes into the link and Maps decides what it can show.
+   Google documents a cap of three waypoints on a mobile browser and nine
+   elsewhere; what it does past that is not documented, so if a long route
+   comes up short on the phone, set MAX_WAYPOINTS to 3 or 9 and the link goes
+   back to being built in chunks he taps through. 0 means no cap of our own. */
+const MAX_WAYPOINTS = 0;
+
+/* A Maps URL is capped at 2048 characters whatever the waypoint count, and a
+   link that is simply too long fails outright. Stopping short of it keeps the
+   worst case to a route that ends early — visible — rather than one that
+   does not open. */
+const NAV_URL_MAX = 1900;
 
 /* The next stops he has not delivered yet, in the order he is driving them.
    Origin is deliberately left out of the URL: Maps then starts from where he
@@ -748,7 +751,8 @@ function navStops(all){
     if (!all && s.delivered) continue;
     if (!s.ll) break;
     out.push(s);
-    if (out.length === NAV_CHUNK) break;
+    if (MAX_WAYPOINTS && out.length === MAX_WAYPOINTS + 1) break;
+    if (navUrl(out).length > NAV_URL_MAX){ out.pop(); break; }
   }
   return out;
 }
@@ -786,7 +790,10 @@ function navBar(){
   } else {
     const left = (DAY.stops||[]).filter(s => s.slot === slot && !s.delivered).length;
     label = n === 1 ? 'Navigate to ' + esc(list[0].name)
-                    : 'Navigate next ' + n + ' stops';
+          : n >= left ? 'Navigate all ' + n + ' stops'
+                      : 'Navigate next ' + n + ' stops';
+    /* Only says "tap again" when the link really is short of the run, which
+       with no cap of our own means a route long enough to hit the URL limit. */
     note  = left > n ? n + ' of ' + left + ' left \u00b7 tap again after these' : '';
   }
   return '<a class="navbtn' + (review ? ' review' : '') + '" href="' + navUrl(list) +
