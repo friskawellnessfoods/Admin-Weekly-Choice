@@ -737,9 +737,8 @@ const MAX_WAYPOINTS = 0;
    does not open. */
 const NAV_URL_MAX = 1900;
 
-/* The next stops he has not delivered yet, in the order he is driving them.
-   Origin is deliberately left out of the URL: Maps then starts from where he
-   is standing, which mid-run is right and the kitchen is not.
+/* The next stops he has not delivered yet, in the order he is driving them,
+   starting from the kitchen — the route as it was planned and costed.
 
    A stop whose pin has not arrived yet ends the list rather than being
    skipped over — a link that quietly leaves somebody out is the same bug as
@@ -757,12 +756,17 @@ function navStops(all){
   return out;
 }
 
+/* The run starts at the kitchen, so the link does too — the same point every
+   leg was measured from. Origin is its own parameter and costs no waypoint. */
+const KITCHEN_LL = KITCHEN.lat.toFixed(6) + ',' + KITCHEN.lng.toFixed(6);
+
 function navUrl(list){
   if (!list.length) return '';
   const pts  = list.map(s => encodeURIComponent(s.ll));
   const dest = pts[pts.length - 1];
   const mid  = pts.slice(0, -1);
   return 'https://www.google.com/maps/dir/?api=1'
+       + '&origin=' + encodeURIComponent(KITCHEN_LL)
        + '&destination=' + dest
        + (mid.length ? '&waypoints=' + mid.join('%7C') : '')
        + '&travelmode=two-wheeler';          // bikes are routed differently to cars
