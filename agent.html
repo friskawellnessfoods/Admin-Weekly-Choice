@@ -134,6 +134,10 @@
   .navbtn .t{ display:block; font-size:16.5px; font-weight:700; letter-spacing:-.01em; }
   .navbtn .s{ display:block; font-size:13px; opacity:.88; margin-top:3px; }
   .navbtn:active{ filter:brightness(.94); }
+  /* looking back at a finished run, not driving it */
+  .navbtn.review{ background:var(--surface); color:var(--ink);
+    border:1px solid var(--rule); }
+  .navbtn.review .s{ color:var(--ink-2); opacity:1; }
 
   .pickbar{ background:var(--warn-bg); border:1px solid #e8c88a; border-radius:14px;
     padding:16px 17px; margin-bottom:14px; }
@@ -696,8 +700,11 @@ function showRun(){
       '</div>';
 
   /* Only after pickup: navigating to a client whose food is still on the
-     kitchen bench helps nobody. */
-  $('runBody').innerHTML = head + (info.pickedUp ? navBar() : '') + pick + body;
+     kitchen bench helps nobody. A day that is not today is a look back at a
+     run that is over, so that reason does not apply and the button is there
+     whether or not pickup was ever marked. */
+  const reviewing = theDate() !== todayStr();
+  $('runBody').innerHTML = head + ((info.pickedUp || reviewing) ? navBar() : '') + pick + body;
 }
 
 /* The exact pinned link arrives in the background pass. Until it does the
@@ -734,10 +741,11 @@ const NAV_CHUNK     = MAX_WAYPOINTS + 1;   // the waypoints, plus the destinatio
    A stop whose pin has not arrived yet ends the list rather than being
    skipped over — a link that quietly leaves somebody out is the same bug as
    an over-long one. */
-function navStops(){
+function navStops(all){
   const out = [];
   for (const s of (DAY.stops||[])){
-    if (s.slot !== slot || s.delivered) continue;
+    if (s.slot !== slot) continue;
+    if (!all && s.delivered) continue;
     if (!s.ll) break;
     out.push(s);
     if (out.length === NAV_CHUNK) break;
@@ -757,16 +765,32 @@ function navUrl(list){
 }
 
 /* He taps it again when those are done and gets the next few, so the run
-   never has to be chopped into fixed legs he must keep track of. */
+   never has to be chopped into fixed legs he must keep track of.
+
+   With nothing left to deliver the same button becomes a way to look at the
+   route that was driven — which is the only thing it can be on a past day,
+   where every stop is already ticked and the live version would show
+   nothing at all. */
 function navBar(){
-  const list = navStops();
+  let list = navStops(false);
+  const review = !list.length;
+  if (review) list = navStops(true);
   if (!list.length) return '';
-  const left = (DAY.stops||[]).filter(s => s.slot === slot && !s.delivered).length;
-  const n    = list.length;
-  const label = n === 1 ? 'Navigate to ' + esc(list[0].name)
-                        : 'Navigate next ' + n + ' stops';
-  const note  = left > n ? n + ' of ' + left + ' left \u00b7 tap again after these' : '';
-  return '<a class="navbtn" href="' + navUrl(list) + '" target="_blank" rel="noopener">'
+
+  const n = list.length;
+  let label, note;
+  if (review){
+    const total = (DAY.stops||[]).filter(s => s.slot === slot).length;
+    label = 'Open this route in Maps';
+    note  = 'all delivered' + (total > n ? ' \u00b7 first ' + n + ' stops' : '');
+  } else {
+    const left = (DAY.stops||[]).filter(s => s.slot === slot && !s.delivered).length;
+    label = n === 1 ? 'Navigate to ' + esc(list[0].name)
+                    : 'Navigate next ' + n + ' stops';
+    note  = left > n ? n + ' of ' + left + ' left \u00b7 tap again after these' : '';
+  }
+  return '<a class="navbtn' + (review ? ' review' : '') + '" href="' + navUrl(list) +
+         '" target="_blank" rel="noopener">'
        + '<span class="t">' + label + '</span>'
        + (note ? '<span class="s">' + note + '</span>' : '')
        + '</a>';
