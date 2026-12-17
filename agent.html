@@ -81,6 +81,12 @@
      row again. */
   .tbtn.dots{ min-width:40px; padding:0; font-size:20px; line-height:1; }
   .tbtn.dots.off{ background:var(--warn); }     /* a day that is not today */
+  /* the same button on the pale sign-in screen, where white-on-white would
+     be invisible — and parked in the corner, out of a new rider's way */
+  .tbtn.dots.onlight{ position:absolute; top:calc(14px + env(safe-area-inset-top)); right:14px;
+    background:var(--surface); border:1px solid var(--rule); color:var(--ink-2); }
+  .tbtn.dots.onlight.off{ background:var(--warn); border-color:var(--warn); color:#fff; }
+  #sGate{ position:relative; }
 
   .menuveil{ position:fixed; inset:0; z-index:40; display:none; }
   .menuveil.on{ display:block; }
@@ -198,6 +204,11 @@
 
 <!-- 1 · sign in, once -->
 <div class="screen" id="sGate">
+  <!-- Signing in is refused when the number has no route for the day being
+       asked for, so the date has to be reachable BEFORE signing in — from
+       inside the app there is no way back to it. A rider never needs this;
+       he types his number and gets today. -->
+  <button class="tbtn dots onlight" onclick="toggleMenu(event)" aria-label="More">&#8942;</button>
   <img src="logo.png" alt="Friska">
   <h1>My Deliveries</h1>
   <p>Enter the phone number your routes are saved under. You only need to do this once.</p>
@@ -239,8 +250,8 @@
   <div class="mlabel">Show another day</div>
   <input type="date" id="dateM" max="">
   <button class="mitem" onclick="closeMenu(); setDate(todayStr()); load();" id="mToday" hidden>Back to today</button>
-  <button class="mitem" onclick="closeMenu(); load();">Refresh</button>
-  <button class="mitem danger" onclick="closeMenu(); signOut();">Sign out</button>
+  <button class="mitem" id="mRefresh" onclick="closeMenu(); load();">Refresh</button>
+  <button class="mitem danger" id="mSignOut" onclick="closeMenu(); signOut();">Sign out</button>
 </div>
 
 <div class="veil" id="veil"><div class="box">
@@ -337,7 +348,13 @@ DATE_BOXES.forEach(id=>{
   const el = $(id);
   el.max = todayStr();
   el.value = todayStr();
-  el.addEventListener('change', ()=>{ closeMenu(); setDate(el.value); load(); });
+  el.addEventListener('change', ()=>{
+    closeMenu(); setDate(el.value);
+    /* "not set against any route on this date" is about the date that was
+       asked for, so it must not sit there under a different one. */
+    if (document.body.dataset.at === 'gate') $('gateSay').textContent = '';
+    load();
+  });
 });
 
 /* Working yesterday's list by accident is the one real risk of letting the
@@ -354,6 +371,11 @@ function markOffToday(){
 function toggleMenu(ev){
   if (ev) ev.stopPropagation();
   const open = !$('menu').classList.contains('on');
+  /* On the sign-in screen the date is the only thing in here worth having:
+     there is nothing to refresh and nobody to sign out. */
+  const atGate = document.body.dataset.at === 'gate';
+  $('mRefresh').hidden = atGate;
+  $('mSignOut').hidden = atGate;
   $('menu').classList.toggle('on', open);
   $('menuVeil').classList.toggle('on', open);
 }
