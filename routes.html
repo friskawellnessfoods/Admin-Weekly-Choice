@@ -3654,6 +3654,62 @@ function moveRoute(i, dir){
   render();
 }
 
+/* ---------- the route on a map ----------
+   The same link the rider's app builds, from the same two ends: the kitchen
+   first, then every stop in the order drawn on this card. So what opens in
+   Maps is the run as planned, not Google's idea of a better one.
+
+   Parcels sharing a building are one pin — you drive there once. A Maps URL
+   dies above 2048 characters, so a very long route is cut rather than opened
+   broken, and the status line says how many made it. */
+const NAV_URL_MAX = 1900;
+const KITCHEN_LL  = KITCHEN.lat.toFixed(6) + ',' + KITCHEN.lng.toFixed(6);
+
+function navUrlFrom(list){
+  if (!list.length) return '';
+  const enc  = list.map(encodeURIComponent);
+  const dest = enc[enc.length - 1], mid = enc.slice(0, -1);
+  return 'https://www.google.com/maps/dir/?api=1'
+       + '&origin=' + encodeURIComponent(KITCHEN_LL)
+       + '&destination=' + dest
+       + (mid.length ? '&waypoints=' + mid.join('%7C') : '')
+       + '&travelmode=two-wheeler';      // bikes are routed differently to cars
+}
+
+function routeStopLLs(r){
+  return inDriveOrder(r)
+    .filter(x => !x.same && x.c && x.c.coord && x.c.coord.lat != null)
+    .map(x => x.c.coord.lat.toFixed(6) + ',' + x.c.coord.lng.toFixed(6));
+}
+
+/* Returns the count alongside the link. Counting the stops by picking the
+   separators back out of the finished URL is off by one — two waypoints have
+   one separator between them — and the message then under-reported every
+   route by a stop. The builder already knows; ask it. */
+function navPlanForRoute(r){
+  const pts = routeStopLLs(r), kept = [];
+  for (const p of pts){
+    kept.push(p);
+    if (navUrlFrom(kept).length > NAV_URL_MAX){ kept.pop(); break; }
+  }
+  return { url: kept.length ? navUrlFrom(kept) : '', shown: kept.length, all: pts.length };
+}
+
+function navUrlForRoute(r){ return navPlanForRoute(r).url; }
+
+function openRouteMap(i){
+  const r = routes[i];
+  if (!r) return;
+  const p = navPlanForRoute(r);
+  if (!p.url){ setStatus('No coordinates on ' + r.name + ' to put on a map.'); return; }
+  window.open(p.url, '_blank', 'noopener');
+  setStatus(p.shown < p.all
+    ? 'Opened ' + r.name + ' — first ' + p.shown + ' of ' + p.all +
+      ' stops; the rest would make the link too long for Maps.'
+    : 'Opened ' + r.name + ' in Maps — ' + p.shown + plural(p.shown,' stop') +
+      ' from the kitchen, in the order shown here.');
+}
+
 /* ---------- inside one route ---------- */
 function routeDetail(i){
   const r = routes[i];
@@ -3696,6 +3752,7 @@ function routeDetail(i){
       '<button class="btn line sm" id="mergeBtn'+i+'" onclick="openMerge('+i+')">'+
         (mergeOpen===i?'Close merge':'Merge with…')+'</button>'+
 
+      '<button class="btn line sm" onclick="openRouteMap('+i+')">Open in Maps</button>'+
       '<button class="btn line sm" onclick="sendAgentLink('+i+')">Send agent link</button>'+
     '</div>'+
     '<div class="acts">'+
