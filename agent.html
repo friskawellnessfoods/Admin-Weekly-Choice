@@ -96,6 +96,15 @@
   .meter{ height:8px; border-radius:99px; background:var(--rule-2); margin-top:13px; overflow:hidden; }
   .meter i{ display:block; height:100%; background:var(--go); transition:width .3s; }
 
+  /* Navigate — tapped with a thumb, often in sunlight, sometimes with gloves
+     on, so it is a full-width target with the label doing the work. */
+  .navbtn{ display:block; text-decoration:none; background:var(--go); color:#fff;
+    border-radius:14px; padding:15px 17px; margin-bottom:14px; min-height:56px;
+    box-sizing:border-box; touch-action:manipulation; }
+  .navbtn .t{ display:block; font-size:16.5px; font-weight:700; letter-spacing:-.01em; }
+  .navbtn .s{ display:block; font-size:13px; opacity:.88; margin-top:3px; }
+  .navbtn:active{ filter:brightness(.94); }
+
   .pickbar{ background:var(--warn-bg); border:1px solid #e8c88a; border-radius:14px;
     padding:16px 17px; margin-bottom:14px; }
   .pickbar .t{ font-weight:700; font-size:16px; color:var(--warn); }
@@ -398,6 +407,11 @@ function applyDetails(det){
     // never replace a link the server already chose with a guess
     if (d.link && (d.sure || !s.link)) s.link = d.link;
     s._c = d.coord || null;
+    /* Kept as a plain "lat,lng" for the Navigate button below. The leg
+       arithmetic throws the coordinate away a few lines down, but a
+       multi-stop Maps link needs the pin for every stop, not just the
+       distance between them. */
+    if (s._c && s._c.lat != null) s.ll = s._c.lat + ',' + s._c.lng;
   });
 
   const prev = {};
@@ -598,7 +612,9 @@ function showRun(){
         '<button class="btn go" onclick="pickUp()">Picked up — start delivering</button>'+
       '</div>';
 
-  $('runBody').innerHTML = head + pick + body;
+  /* Only after pickup: navigating to a client whose food is still on the
+     kitchen bench helps nobody. */
+  $('runBody').innerHTML = head + (info.pickedUp ? navBar() : '') + pick + body;
 }
 
 /* The exact pinned link arrives in the background pass. Until it does the
@@ -615,6 +631,62 @@ function mapsFor(s){
   if (q) return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
   return 'https://www.google.com/maps/search/?api=1&query=' +
          encodeURIComponent(String(s.name || '') + ' Hyderabad');
+}
+
+/* ---- Navigate: the next few stops as one Google Maps route ----
+   Google's own documentation caps the waypoints parameter at three on a
+   mobile browser and nine elsewhere. A link over the cap does not fail —
+   the extra stops are dropped in silence, which on a delivery run means
+   riding past a house and nobody knowing why. So the safe number is the
+   small one until it has been checked on the phones the riders actually
+   carry. If the Maps app turns out to honour nine, raise this one constant
+   and nothing else changes. */
+const MAX_WAYPOINTS = 3;
+const NAV_CHUNK     = MAX_WAYPOINTS + 1;   // the waypoints, plus the destination
+
+/* The next stops he has not delivered yet, in the order he is driving them.
+   Origin is deliberately left out of the URL: Maps then starts from where he
+   is standing, which mid-run is right and the kitchen is not.
+
+   A stop whose pin has not arrived yet ends the list rather than being
+   skipped over — a link that quietly leaves somebody out is the same bug as
+   an over-long one. */
+function navStops(){
+  const out = [];
+  for (const s of (DAY.stops||[])){
+    if (s.slot !== slot || s.delivered) continue;
+    if (!s.ll) break;
+    out.push(s);
+    if (out.length === NAV_CHUNK) break;
+  }
+  return out;
+}
+
+function navUrl(list){
+  if (!list.length) return '';
+  const pts  = list.map(s => encodeURIComponent(s.ll));
+  const dest = pts[pts.length - 1];
+  const mid  = pts.slice(0, -1);
+  return 'https://www.google.com/maps/dir/?api=1'
+       + '&destination=' + dest
+       + (mid.length ? '&waypoints=' + mid.join('%7C') : '')
+       + '&travelmode=two-wheeler';          // bikes are routed differently to cars
+}
+
+/* He taps it again when those are done and gets the next few, so the run
+   never has to be chopped into fixed legs he must keep track of. */
+function navBar(){
+  const list = navStops();
+  if (!list.length) return '';
+  const left = (DAY.stops||[]).filter(s => s.slot === slot && !s.delivered).length;
+  const n    = list.length;
+  const label = n === 1 ? 'Navigate to ' + esc(list[0].name)
+                        : 'Navigate next ' + n + ' stops';
+  const note  = left > n ? n + ' of ' + left + ' left \u00b7 tap again after these' : '';
+  return '<a class="navbtn" href="' + navUrl(list) + '" target="_blank" rel="noopener">'
+       + '<span class="t">' + label + '</span>'
+       + (note ? '<span class="s">' + note + '</span>' : '')
+       + '</a>';
 }
 
 function quietStop(s){
