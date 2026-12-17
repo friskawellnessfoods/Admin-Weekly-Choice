@@ -75,6 +75,30 @@
     background:rgba(255,255,255,.12); border:0; color:#fff; }
   .top input[type=date]::-webkit-calendar-picker-indicator{ filter:invert(1); opacity:.8; }
 
+  /* The date and Sign out used to sit in the header on every screen. A rider
+     wants today, every day, and a Sign out under his thumb mid-run is a way
+     to lose the list — so both moved behind the dots and the header is one
+     row again. */
+  .tbtn.dots{ min-width:40px; padding:0; font-size:20px; line-height:1; }
+  .tbtn.dots.off{ background:var(--warn); }     /* a day that is not today */
+
+  .menuveil{ position:fixed; inset:0; z-index:40; display:none; }
+  .menuveil.on{ display:block; }
+  .menu{ position:fixed; z-index:41; top:calc(58px + env(safe-area-inset-top)); right:12px;
+    width:235px; background:var(--surface); border:1px solid var(--rule);
+    border-radius:14px; padding:11px; display:none;
+    box-shadow:0 16px 40px rgba(12,28,64,.26); }
+  .menu.on{ display:block; }
+  .menu .mlabel{ font-size:12px; font-weight:600; color:var(--ink-3);
+    text-transform:uppercase; letter-spacing:.04em; margin:2px 2px 7px; }
+  .menu input[type=date]{ margin-bottom:7px; }
+  .mitem{ display:block; width:100%; text-align:left; min-height:44px; padding:11px 12px;
+    border:0; border-radius:10px; background:none; font-size:15.5px; font-weight:500;
+    color:var(--ink); cursor:pointer; touch-action:manipulation; }
+  .mitem:active{ background:var(--tint); }
+  .mitem.danger{ color:var(--bad); }
+  .mitem[hidden]{ display:none; }
+
   .wrap{ max-width:620px; margin:0 auto; padding:15px 15px calc(30px + env(safe-area-inset-bottom)); }
 
   /* slot cards */
@@ -190,11 +214,7 @@
     <div class="r1">
       <div><div class="me" id="me2">—</div><div class="sub" id="sub2"></div></div>
       <span class="grow"></span>
-      <button class="tbtn" onclick="signOut()">Sign out</button>
-    </div>
-    <div class="r2">
-      <input type="date" id="date2" max="">
-      <button class="tbtn" onclick="load()">Refresh</button>
+      <button class="tbtn dots" onclick="toggleMenu(event)" aria-label="More">&#8942;</button>
     </div>
   </div>
   <div class="wrap"><div class="say" id="say2"></div><div id="slotList"></div></div>
@@ -207,14 +227,20 @@
       <button class="tbtn" id="backBtn" onclick="toSlots()">&lsaquo;</button>
       <div><div class="me" id="me3">—</div><div class="sub" id="sub3"></div></div>
       <span class="grow"></span>
-      <button class="tbtn" onclick="signOut()">Sign out</button>
-    </div>
-    <div class="r2">
-      <input type="date" id="date3" max="">
-      <button class="tbtn" onclick="load()">Refresh</button>
+      <button class="tbtn dots" onclick="toggleMenu(event)" aria-label="More">&#8942;</button>
     </div>
   </div>
   <div class="wrap"><div class="say" id="say3"></div><div id="runBody"></div></div>
+</div>
+
+<!-- the ⋮ menu — one copy, opened from either screen's header -->
+<div class="menuveil" id="menuVeil" onclick="closeMenu()"></div>
+<div class="menu" id="menu">
+  <div class="mlabel">Show another day</div>
+  <input type="date" id="dateM" max="">
+  <button class="mitem" onclick="closeMenu(); setDate(todayStr()); load();" id="mToday" hidden>Back to today</button>
+  <button class="mitem" onclick="closeMenu(); load();">Refresh</button>
+  <button class="mitem danger" onclick="closeMenu(); signOut();">Sign out</button>
 </div>
 
 <div class="veil" id="veil"><div class="box">
@@ -300,16 +326,42 @@ function signOut(){
 /* The date box sits on both screens — a rider who steps back a day on a
    single-slot run never sees the slot list, so without it there is no way
    back to today. Two inputs, one value. Back only: tomorrow is not settled. */
-const DATE_BOXES = ['date2','date3'];
-const theDate = () => $('date2').value || todayStr();
-function setDate(v){ DATE_BOXES.forEach(id=>{ if ($(id).value !== undefined) $(id).value = v; }); }
+const DATE_BOXES = ['dateM'];
+const theDate = () => $('dateM').value || todayStr();
+function setDate(v){
+  DATE_BOXES.forEach(id=>{ if ($(id).value !== undefined) $(id).value = v; });
+  markOffToday();
+}
 
 DATE_BOXES.forEach(id=>{
   const el = $(id);
   el.max = todayStr();
   el.value = todayStr();
-  el.addEventListener('change', ()=>{ setDate(el.value); load(); });
+  el.addEventListener('change', ()=>{ closeMenu(); setDate(el.value); load(); });
 });
+
+/* Working yesterday's list by accident is the one real risk of letting the
+   date move at all, so when it is not today the dots go amber and the way
+   back is the first thing in the menu. The header's own line already reads
+   "Yesterday" or "15 Dec" rather than "Today". */
+function markOffToday(){
+  const off = theDate() !== todayStr();
+  document.querySelectorAll('.tbtn.dots').forEach(b=>b.classList.toggle('off', off));
+  const back = $('mToday');
+  if (back.hidden !== undefined) back.hidden = !off;
+}
+
+function toggleMenu(ev){
+  if (ev) ev.stopPropagation();
+  const open = !$('menu').classList.contains('on');
+  $('menu').classList.toggle('on', open);
+  $('menuVeil').classList.toggle('on', open);
+}
+function closeMenu(){
+  $('menu').classList.remove('on');
+  $('menuVeil').classList.remove('on');
+}
+document.addEventListener('keydown', e=>{ if (e.key === 'Escape') closeMenu(); });
 
 /* ---------- loading the day ---------- */
 /* The run barely changes once the kitchen has saved it, so the last copy is
@@ -431,10 +483,19 @@ function applyDetails(det){
 }
 
 async function fillDetails(date){
-  if (!DAY || detailsDone === date) return;
+  if (!DAY) return;
 
+  /* Re-merge the saved details every time, even for a date already fetched.
+     A refresh replaces DAY with fresh stop objects straight off the server,
+     and those carry no link, no leg km and no pin — the merged copies were
+     thrown away with the old objects. The guard used to sit above this, so
+     the second load of a day silently lost all three and only a full reload
+     of the app brought them back. Fetching again is what the guard is for,
+     not merging. */
   const saved = recallDetails(date);
-  if (saved){ applyDetails(saved); detailsDone = date; showRun(); }
+  if (saved){ applyDetails(saved); showRun(); }
+  if (detailsDone === date) return;
+  if (saved) detailsDone = date;
 
   try {
     const g = await api('getClientGeo', {});
@@ -860,6 +921,7 @@ function undoStop(i){
 }
 
 /* ---------- start ---------- */
+markOffToday();
 if (me){ $('phone').value = me; load(); }
 
 if ('serviceWorker' in navigator){
