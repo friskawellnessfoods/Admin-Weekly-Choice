@@ -699,12 +699,10 @@ function showRun(){
         '<button class="btn go" onclick="pickUp()">Picked up — start delivering</button>'+
       '</div>';
 
-  /* Only after pickup: navigating to a client whose food is still on the
-     kitchen bench helps nobody. A day that is not today is a look back at a
-     run that is over, so that reason does not apply and the button is there
-     whether or not pickup was ever marked. */
-  const reviewing = theDate() !== todayStr();
-  $('runBody').innerHTML = head + ((info.pickedUp || reviewing) ? navBar() : '') + pick + body;
+  /* The map is offered before pickup too: checking the run while the parcels
+     are still being counted out is exactly when it is wanted. The stop list
+     stays dead until Picked up, so nothing here can mark a delivery early. */
+  $('runBody').innerHTML = head + navBar() + pick + body;
 }
 
 /* The exact pinned link arrives in the background pass. Until it does the
