@@ -181,6 +181,7 @@
   .splitrow{display:flex;align-items:center;gap:8px;margin-bottom:8px}
   .splitrow .lb{flex:0 0 58px;font-size:.8rem;font-weight:700;color:var(--navy)}
   .splitrow input{flex:1 1 90px;padding:9px 10px}
+  .splitrow input[readonly]{font-weight:700;color:var(--navy)}
   .splitrow select{flex:0 0 112px;padding:9px 10px}
   .splitsum{font-size:.8rem;font-weight:600}
   .splitsum.bad{color:var(--debit)}.splitsum.good{color:var(--credit)}
@@ -881,7 +882,7 @@ function refreshNewRates(){
   renderLines("n_lines",lines);recalcNew();
 }
 function nRender(resetQty,freshMains,freshJuice,freshDel){renderLines("n_lines",buildNewLines(resetQty,freshMains,freshJuice,freshDel));recalcNew();}
-function recalcNew(){renderTotals("n_totals",computeTotals(readLines("n_lines"),parseFloat(el("n_disc").value)||0,parseFloat(el("n_gst").value)||0,0));}
+function recalcNew(){renderTotals("n_totals",computeTotals(readLines("n_lines"),parseFloat(el("n_disc").value)||0,parseFloat(el("n_gst").value)||0,0));splitRecalc("n");}
 function newDatesFromStart(){const s=readDate("n_start");const days=nDays();if(s){const f=nextServiceDates(addDays(s,-1),days);setDate("n_end",f[f.length-1]);}}
 function applyDuration(){const dur=el("n_dur").value;if(dur==="custom")el("n_days").removeAttribute("readonly");else{el("n_days").value=DUR_DAYS[dur];el("n_days").setAttribute("readonly","readonly");}nRender(true);refreshNewRates();newDatesFromStart();}
 function updatePlanHead(){const p=nPlans();el("n_planHead").textContent=p.length?p.map(x=>PLAN_LABEL[x]).join(", "):"Select plan(s)";}
@@ -979,7 +980,9 @@ function renderRenew(){
   el("r_winnote").innerHTML=rc.manual
     ?`<span style="color:var(--warn-ink);font-weight:600">Manual window</span> — usage below is counted over these dates, and the next bill starts the day after.`
     :`Auto window — from the bill's start to ${rc.complete?"the day the cycle completed":"today"}. Edit either date to override.`;
-  el("r_stats").innerHTML=statBox(b.totals.meals_total,"Meals","meals")+statBox(rc.activeDates.length,"Active days","active")+statBox(rc.pending,"Pending days","paused")+statBox(b.deliveries,"Deliveries","deliveries");
+  // b.activeDays, not rc.activeDates.length: the tile must count the same window
+  // as its own drill and the priced lines — bill start to cycle completion, not to today.
+  el("r_stats").innerHTML=statBox(b.totals.meals_total,"Meals","meals")+statBox(b.activeDays,"Active days","active")+statBox(rc.pending,"Pending days","paused")+statBox(b.deliveries,"Deliveries","deliveries");
   el("r_drill").innerHTML="";
   bindStatDrill("r_stats","r_drill",()=>renewCtx.rc.billing);
   let kv="";if(b.totals.brk>0)kv+=kvRow("Breakfast",b.totals.brk);if(b.totals.snack>0)kv+=kvRow("Snack",b.totals.snack);if(b.totals.juices_total>0)kv+=kvRow("Juices",b.totals.juices_total);if(b.totals.seafood>0)kv+=kvRow("Seafood",b.totals.seafood);
@@ -1066,9 +1069,11 @@ function recalcRenewNext(){
     if(i.diff)h+=`<div class="tline"><span class="k">Adjustment</span><span class="v">${i.diff<0?"−":"+"}₹${money(Math.abs(i.diff))}</span></div>`;
     h+=`<div class="tline grand"><span class="k">${i.amount<0?"Refund due":"Balance payable"}</span><span class="v">₹${money(Math.abs(i.amount))}</span></div>`;
     el("r_nextTotals").innerHTML=h;
+    splitRecalc("r");
     return;
   }
   renderTotals("r_nextTotals",computeTotals(readLines("r_nextlines"),parseFloat(el("r_disc").value)||0,parseFloat(el("r_gst").value)||0,renewAdj()));
+  splitRecalc("r");
 }
 function renewDatesFromStart(){const s=readDate("r_start");const days=parseInt(el("r_days").value)||26;if(s){const f=nextServiceDates(addDays(s,-1),days);setDate("r_end",f[f.length-1]);}}
 
@@ -1282,16 +1287,29 @@ function renderSplitRows(p,reset){
   const amts=splitEqual(splitGrandFor(p),n);
   let h="";
   for(let i=0;i<n;i++){
-    const prev=old[i];
+    const prev=old[i],last=(i===n-1);
     const amt=(prev&&!reset)?prev.amount:amts[i];
     const me=(prev&&!reset)?prev.method:"link";
     h+=`<div class="splitrow"><span class="lb">Part ${i+1}</span>`+
-       `<input type="number" step="0.01" min="0" data-sa="${i}" value="${money(amt)}">`+
+       `<input type="number" step="0.01" min="0" data-sa="${i}" value="${money(amt)}"${last?' readonly title="Balance — follows the parts above"':''}>`+
        `<select data-sm="${i}"><option value="link"${me==="link"?" selected":""}>Link</option>`+
        `<option value="manual"${me==="manual"?" selected":""}>Manual</option></select></div>`;
   }
   host.innerHTML=h;
-  host.querySelectorAll("[data-sa],[data-sm]").forEach(x=>{x.oninput=()=>splitSum(p);x.onchange=()=>splitSum(p);});
+  host.querySelectorAll("[data-sa]").forEach(x=>{x.oninput=()=>splitRecalc(p);});
+  host.querySelectorAll("[data-sm]").forEach(x=>{x.onchange=()=>splitSum(p);});
+  splitRecalc(p);
+}
+/* The last part is the balance: whatever the parts above it don't cover. Also
+   re-derived when the bill lines change, so it never goes stale. */
+function splitRecalc(p){
+  const host=el(p+"_splitRows");if(!host)return;
+  const rows=host.querySelectorAll(".splitrow");
+  if(!rows.length)return;
+  let sum=0;
+  for(let i=0;i<rows.length-1;i++)sum+=parseFloat(rows[i].querySelector("[data-sa]").value)||0;
+  const lastIn=rows[rows.length-1].querySelector("[data-sa]");
+  lastIn.value=money(Math.round((splitGrandFor(p)-sum)*100)/100);
   splitSum(p);
 }
 function readSplitRows(p){
@@ -1307,8 +1325,9 @@ function splitSum(p){
   const rows=readSplitRows(p),grand=Math.round(splitGrandFor(p)*100)/100;
   const sum=Math.round(rows.reduce((s,r)=>s+r.amount,0)*100)/100;
   const el2=el(p+"_splitSum");if(!el2)return sum;
-  const ok=Math.abs(sum-grand)<0.01;
-  el2.textContent=`₹${money(sum)} of ₹${money(grand)}`;
+  const over=rows.some(r=>r.amount<0);          // the parts above used up more than the bill
+  const ok=Math.abs(sum-grand)<0.01&&!over;
+  el2.textContent=over?`Over by ₹${money(Math.abs(rows[rows.length-1].amount))}`:`₹${money(sum)} of ₹${money(grand)}`;
   el2.className="splitsum "+(ok?"good":"bad");
   return sum;
 }
@@ -1983,7 +2002,7 @@ function uDelSlots(){return usageCtx?Object.keys(usageCtx.u.slotCounts||{}).filt
 function uDelSplit(){const b=el("u_delsplit");return !!(b&&b.checked&&uDelSlots().length>1);}
 function syncUDelSplitRow(){const r=el("u_delsplitRow");if(r)r.classList.toggle("hidden",uDelSlots().length<2);}
 function uRender(keep){renderLines("u_lines",buildUsageLines(keep),true);recalcUsageBill();}
-function recalcUsageBill(){if(!usageCtx)return;renderTotals("u_totals",computeTotals(readLines("u_lines"),parseFloat(el("u_disc").value)||0,parseFloat(el("u_gst").value)||0,0));}
+function recalcUsageBill(){if(!usageCtx)return;renderTotals("u_totals",computeTotals(readLines("u_lines"),parseFloat(el("u_disc").value)||0,parseFloat(el("u_gst").value)||0,0));splitRecalc("u");}
 function openUsageBill(){
   if(!usageCtx){setStatus("u_status","Run a usage report first.","err");return;}
   if(!usageCtx.client){setStatus("u_status","Enter a client name.","err");return;}
