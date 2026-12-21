@@ -130,6 +130,7 @@
   #invoice .qr img{width:104px;height:104px;display:block;image-rendering:pixelated}
   #invoice .qr .cap{font-size:10px;font-weight:800;color:var(--navy);margin-top:4px;line-height:1.3}
   #invoice .qr .sub{font-size:8.5px;color:var(--muted);line-height:1.3}
+  #invoice .snote{padding:9px 20px;font-size:11px;color:var(--muted);font-style:italic;border-top:1px solid #eef1f7;line-height:1.5}
   #invoice .footnote{padding:8px 20px 14px;font-size:10px;color:var(--muted);font-style:italic}
   /* ---- pay mode (billing.html?pay) ---- */
   .paynav{display:flex;align-items:center;gap:10px;margin-bottom:12px}
@@ -1064,8 +1065,8 @@ function recalcRenewNext(){
   if(isSettle()){
     const i=settleInfo();
     let h=`<div class="tline"><span class="k">Meals actually taken${i.billNo?` (since Bill ${i.billNo})`:""}</span><span class="v">₹${money(i.t.grand)}</span></div>`+
-      `<div class="tline"><span class="k">Less: already paid</span><span class="v credit">−₹${money(i.paid)}</span></div>`;
-    if(i.prevAdj)h+=`<div class="tline"><span class="k">Add back: carry-forward in that bill</span><span class="v">${i.prevAdj<0?"−":"+"}₹${money(Math.abs(i.prevAdj))}</span></div>`;
+      `<div class="tline"><span class="k">Less: already invoiced${settlePeriod(i)}</span><span class="v credit">−₹${money(i.baseline)}</span></div>`;
+    if(i.prevAdj)h+=`<div class="subtle" style="margin:2px 0 0">${settleNoteText(i)}</div>`;
     if(i.diff)h+=`<div class="tline"><span class="k">Adjustment</span><span class="v">${i.diff<0?"−":"+"}₹${money(Math.abs(i.diff))}</span></div>`;
     h+=`<div class="tline grand"><span class="k">${i.amount<0?"Refund due":"Balance payable"}</span><span class="v">₹${money(Math.abs(i.amount))}</span></div>`;
     el("r_nextTotals").innerHTML=h;
@@ -1132,6 +1133,20 @@ function schedRowsHtml(meta){
   sp.forEach(s=>{h+=`<tr class="sched"><td>Part ${s.n} of ${sp.length}${s.method==="manual"?" (QR / UPI)":" (link)"}</td><td></td><td></td><td>${money(s.amount)}</td></tr>`;});
   return h;
 }
+/* A settlement credits only the part of the last bill that belonged to this cycle.
+   The rest of that payment cleared an earlier cycle, so it is named in a note
+   rather than shown as a charge — "already paid 12,338, add back 378" reads like
+   the client is being billed twice when they are not. */
+function settlePeriod(i){
+  return (i&&i.prevStart&&i.prevEnd)?` for ${dtstr(i.prevStart)} \u2192 ${dtstr(i.prevEnd)}`:(i&&i.billNo?` (Bill ${i.billNo})`:"");
+}
+function settleNoteText(i){
+  const bill=i.billNo?`Bill ${i.billNo}`:"The previous bill";
+  const d=Math.abs(i.prevAdj);
+  return i.prevAdj>0
+    ? `${bill} was \u20b9${money(i.paid)} \u2014 \u20b9${money(d)} of that settled the previous cycle, so \u20b9${money(i.baseline)} applies here.`
+    : `${bill} was \u20b9${money(i.paid)} after a \u20b9${money(d)} credit from the previous cycle, so \u20b9${money(i.baseline)} applies here.`;
+}
 function buildInvoice(meta,lines,t){
   let rows="";
   if(meta.settle&&meta.info){
@@ -1143,8 +1158,7 @@ function buildInvoice(meta,lines,t){
     rows+=`<tr class="sub"><td>GST (5%, food only)</td><td></td><td></td><td>${money(i.t.gst)}</td></tr>`;
     rows+=delRowsHtml(i.lines,i.t);
     rows+=`<tr class="sub"><td><b>Total for meals actually taken</b></td><td></td><td></td><td><b>${money(i.t.grand)}</b></td></tr>`;
-    rows+=`<tr class="sub"><td>Less: already paid${i.billNo?` (Bill ${i.billNo})`:""}</td><td></td><td></td><td>−${money(i.paid)}</td></tr>`;
-    if(i.prevAdj)rows+=`<tr class="sub"><td>Add back: carry-forward included in that bill</td><td></td><td></td><td>${i.prevAdj<0?'−':'+'}${money(Math.abs(i.prevAdj))}</td></tr>`;
+    rows+=`<tr class="sub"><td>Less: already invoiced${settlePeriod(i)}</td><td></td><td></td><td>−${money(i.baseline)}</td></tr>`;
     if(i.diff)rows+=`<tr class="sub"><td>Adjustment</td><td></td><td></td><td>${i.diff<0?'−':'+'}${money(Math.abs(i.diff))}</td></tr>`;
   }else{
     // GST-bearing lines (incl. added meal lines) sit above the GST row; non-GST custom lines go below Delivery.
@@ -1168,6 +1182,7 @@ function buildInvoice(meta,lines,t){
       <div class="cell"><div class="lab">${meta.settle?"Period to":"Cycle end"}</div><div class="val">${dtstr(meta.settle&&meta.info?meta.info.end:meta.end)}</div></div>
       <div class="cell"><div class="lab">${meta.settle?"Days served":"Days"}</div><div class="val">${meta.settle&&meta.info?meta.info.activeDays:meta.days}</div></div></div>
     <table class="itab"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Price</th></tr></thead><tbody>${rows}</tbody></table>
+    ${(meta.settle&&meta.info&&meta.info.prevAdj)?`<div class="snote">${settleNoteText(meta.info)}</div>`:""}
     <div class="grand"><span class="gl">${meta.quote?"Estimated total":(meta.settle?(t.grand<0?"Refund due":"Balance payable"):(meta.paidStatus==="Paid"?"Paid":"Total payable"))}</span><span class="gv">₹${money(Math.abs(t.grand))}</span></div>
     <div class="bank"><div style="flex:1"><div class="upi">UPI : ${BIZ.upi}</div>${BIZ.acHolder}<br>A/C ${BIZ.acNumber} · ${BIZ.acType}</div><div style="flex:1">IFSC ${BIZ.ifsc}<br>${BIZ.branch}</div>${(!meta.quote&&meta.splits&&meta.splits.length>1)?"":upiQrBlock(t.grand,(meta.quote?"Quote":"Bill")+(meta.billNo?" "+meta.billNo:"")+" · "+(meta.client||""),meta.quote?"":payLinkFor(meta.billNo))}</div>
     <div class="footnote">*Please read all Terms &amp; Conditions on delivery timings, meal storage &amp; shelf life — refunds, substitutions &amp; cancellation policy on our website.</div>`;
@@ -2167,6 +2182,7 @@ function settleInfo(){
   const baseline=paid-prevAdj;                                     // what the last bill charged for its own cycle
   const amount=renewAdj();
   return {billNo:p.billNo,start:rc.winStart||p.start,end:rc.billingEnd,activeDays:rc.activeDates.length,
+          prevStart:p.start,prevEnd:p.end,
           lines:usageLines,t:ut,discPct:p.discPct||0,paid,prevAdj,baseline,amount,
           diff:Math.round((amount-(ut.grand-baseline))*100)/100};
 }
