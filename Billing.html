@@ -168,6 +168,18 @@
   .billlink{color:var(--navy);font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
   .billlink.gen{text-decoration-style:dotted;color:var(--muted)}
   .phonelink{color:#128C7E;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
+  .splitbox{margin-top:10px;border:1.5px solid var(--line);border-radius:12px;padding:12px;background:#fbfcfe}
+  .splitbox .hd{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .splitbox .hd label{margin:0;font-size:.76rem}
+  .splitbox select.cnt{width:auto;padding:7px 10px}
+  .splitrow{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .splitrow .lb{flex:0 0 58px;font-size:.8rem;font-weight:700;color:var(--navy)}
+  .splitrow input{flex:1 1 90px;padding:9px 10px}
+  .splitrow select{flex:0 0 112px;padding:9px 10px}
+  .splitsum{font-size:.8rem;font-weight:600}
+  .splitsum.bad{color:var(--debit)}.splitsum.good{color:var(--credit)}
+  #invoice .sched td:first-child{font-weight:600}
+  #invoice tr.schedhead td{background:#eef1f7;color:var(--navy);font-weight:800;font-size:12px;letter-spacing:.03em}
 </style>
 </head>
 <body>
@@ -277,6 +289,15 @@
       <div class="plrow">
         <label class="chk"><input type="checkbox" id="n_paylink" checked/>Create payment link</label>
         <div class="hint">On: the bill won't be sent unless a Razorpay link is made. Off: plain UPI QR only.</div>
+        <label class="chk" style="margin-top:8px"><input type="checkbox" id="n_split"/>Split payment</label>
+        <div class="splitbox hidden" id="n_splitBox">
+          <div class="hd"><label>Number of parts</label>
+            <select class="cnt" id="n_splitn"><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+            <span class="splitsum" id="n_splitSum"></span>
+          </div>
+          <div id="n_splitRows"></div>
+          <div class="hint">Amounts must add up to the grand total. "Link" makes its own Razorpay link; "Manual" means you send the QR or UPI id yourself — nothing is tracked for that part. No QR is printed on a split bill.</div>
+        </div>
       </div>
       <div class="actions">
         <button class="btn btn-ghost" id="n_save">Save to sheet</button>
@@ -350,6 +371,15 @@
       <div class="plrow">
         <label class="chk"><input type="checkbox" id="r_paylink" checked/>Create payment link</label>
         <div class="hint">On: the bill won't be sent unless a Razorpay link is made. Off: plain UPI QR only.</div>
+        <label class="chk" style="margin-top:8px"><input type="checkbox" id="r_split"/>Split payment</label>
+        <div class="splitbox hidden" id="r_splitBox">
+          <div class="hd"><label>Number of parts</label>
+            <select class="cnt" id="r_splitn"><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+            <span class="splitsum" id="r_splitSum"></span>
+          </div>
+          <div id="r_splitRows"></div>
+          <div class="hint">Amounts must add up to the grand total. "Link" makes its own Razorpay link; "Manual" means you send the QR or UPI id yourself — nothing is tracked for that part. No QR is printed on a split bill.</div>
+        </div>
       </div>
       <div class="actions">
         <button class="btn btn-ghost" id="r_save">Save to sheet</button>
@@ -447,6 +477,15 @@
       <div class="plrow">
         <label class="chk"><input type="checkbox" id="u_paylink" checked/>Create payment link</label>
         <div class="hint">On: the bill won't be sent unless a Razorpay link is made. Off: plain UPI QR only.</div>
+        <label class="chk" style="margin-top:8px"><input type="checkbox" id="u_split"/>Split payment</label>
+        <div class="splitbox hidden" id="u_splitBox">
+          <div class="hd"><label>Number of parts</label>
+            <select class="cnt" id="u_splitn"><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+            <span class="splitsum" id="u_splitSum"></span>
+          </div>
+          <div id="u_splitRows"></div>
+          <div class="hint">Amounts must add up to the grand total. "Link" makes its own Razorpay link; "Manual" means you send the QR or UPI id yourself — nothing is tracked for that part. No QR is printed on a split bill.</div>
+        </div>
       </div>
       <div class="actions">
         <button class="btn btn-ghost" id="u_save">Save to sheet</button>
@@ -937,6 +976,7 @@ function renderRenew(){
   // next bill — rebuilt from opted items + plans + carried-forward locked rates
   el("r_nextCard").classList.remove("hidden");
   el("r_settle").checked=false;el("r_nextBody").style.display="";el("r_settleWrap").classList.remove("on");
+  el("r_split").checked=false;syncSplitBox("r");
   el("r_adjlabel").textContent="Prev-cycle adjustment (₹) — 0 to omit";
   const newDays=prevDaysOf(prev),slots=Math.max(1,prevSlotCount(prev));
   el("r_days").value=newDays;el("r_disc").value=prev.discPct||0;el("r_gst").value=5;el("r_billdate").value=keyOf(dateOnly(new Date()));
@@ -1050,6 +1090,15 @@ function delRowsHtml(lines,t){
   if(!dels.length)return (t&&t.delivery>0)?`<tr><td>Delivery</td><td></td><td></td><td>${money(t.delivery)}</td></tr>`:"";
   return dels.map(d=>`<tr><td>${d.label||"Delivery"}</td><td>${d.qty}</td><td>${d.rate?money(d.rate):""}</td><td>${money(d.qty*d.rate)}</td></tr>`).join("");
 }
+/* A split bill shows its parts instead of a QR — one scannable code for a bill
+   paid in pieces only confuses the client. */
+function schedRowsHtml(meta){
+  const sp=meta&&meta.splits;
+  if(meta.quote||!sp||sp.length<2)return "";
+  let h=`<tr class="schedhead"><td>Payment schedule</td><td></td><td></td><td>${sp.length} parts</td></tr>`;
+  sp.forEach(s=>{h+=`<tr class="sched"><td>Part ${s.n} of ${sp.length}${s.method==="manual"?" (QR / UPI)":" (link)"}</td><td></td><td></td><td>${money(s.amount)}</td></tr>`;});
+  return h;
+}
 function buildInvoice(meta,lines,t){
   let rows="";
   if(meta.settle&&meta.info){
@@ -1074,6 +1123,7 @@ function buildInvoice(meta,lines,t){
     lines.filter(l=>(l.custom||l.food===false)&&!isDel(l.id)&&l.qty>0).forEach(l=>{
       rows+=`<tr><td>${l.label}</td><td>${l.qty}</td><td>${l.rate?money(l.rate):""}</td><td>${money(l.qty*l.rate)}</td></tr>`;});
     if(t.adjustment)rows+=`<tr class="sub"><td>Prev-cycle adjustment</td><td></td><td></td><td>${t.adjustment<0?'−':'+'}${money(Math.abs(t.adjustment))}</td></tr>`;
+    rows+=schedRowsHtml(meta);
   }
   el("invoice").innerHTML=`
     <div class="ihead"><img src="${BIZ.logo}" onerror="this.style.display='none'"><div><h2>${BIZ.name}</h2><div class="tg">${BIZ.tagline}</div><div class="reg">${BIZ.address}<br>GST ${BIZ.gst} · FSSAI ${BIZ.fssai}</div></div><div class="invno"><div class="lab">${meta.quote?"Quotation":(meta.settle?"Final settlement":"Invoice")}</div><div class="no">${meta.quote?"":(meta.billNo||"")}</div></div></div>
@@ -1086,7 +1136,7 @@ function buildInvoice(meta,lines,t){
       <div class="cell"><div class="lab">${meta.settle?"Days served":"Days"}</div><div class="val">${meta.settle&&meta.info?meta.info.activeDays:meta.days}</div></div></div>
     <table class="itab"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Price</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="grand"><span class="gl">${meta.quote?"Estimated total":(meta.settle?(t.grand<0?"Refund due":"Balance payable"):(meta.paidStatus==="Paid"?"Paid":"Total payable"))}</span><span class="gv">₹${money(Math.abs(t.grand))}</span></div>
-    <div class="bank"><div style="flex:1"><div class="upi">UPI : ${BIZ.upi}</div>${BIZ.acHolder}<br>A/C ${BIZ.acNumber} · ${BIZ.acType}</div><div style="flex:1">IFSC ${BIZ.ifsc}<br>${BIZ.branch}</div>${upiQrBlock(t.grand,(meta.quote?"Quote":"Bill")+(meta.billNo?" "+meta.billNo:"")+" · "+(meta.client||""),meta.quote?"":payLinkFor(meta.billNo))}</div>
+    <div class="bank"><div style="flex:1"><div class="upi">UPI : ${BIZ.upi}</div>${BIZ.acHolder}<br>A/C ${BIZ.acNumber} · ${BIZ.acType}</div><div style="flex:1">IFSC ${BIZ.ifsc}<br>${BIZ.branch}</div>${(!meta.quote&&meta.splits&&meta.splits.length>1)?"":upiQrBlock(t.grand,(meta.quote?"Quote":"Bill")+(meta.billNo?" "+meta.billNo:"")+" · "+(meta.client||""),meta.quote?"":payLinkFor(meta.billNo))}</div>
     <div class="footnote">*Please read all Terms &amp; Conditions on delivery timings, meal storage &amp; shelf life — refunds, substitutions &amp; cancellation policy on our website.</div>`;
 }
 function invoiceImagesReady(){            // logo + UPI QR must be decoded or they rasterise blank
@@ -1148,19 +1198,23 @@ document.addEventListener("click",function(e){
 });
 /* Razorpay payment link. An https link dodges the ₹2,000 cap that applies to a UPI
    QR scanned out of the gallery, and the checkout offers UPI / GPay / PhonePe / card. */
-async function createPayLink(meta,t,force,preSave){
-  if(!meta.billNo||!(t.grand>0))return {url:"",error:"nothing to collect"};
+async function createPayLink(meta,t,force,preSave,part,parts,amountOverride){
+  const amt=(amountOverride===undefined||amountOverride===null)?t.grand:amountOverride;
+  if(!meta.billNo||!(amt>0))return {url:"",error:"nothing to collect"};
   try{
-    const r=await billsApiCall("createPayLink",{billNo:meta.billNo,amount:String(Math.round(t.grand*100)/100),
-      client:meta.client||"",phone:meta.phone||"",force:force?"1":"",preSave:preSave?"1":""});
+    const r=await billsApiCall("createPayLink",{billNo:meta.billNo,amount:String(Math.round(amt*100)/100),
+      client:meta.client||"",phone:meta.phone||"",force:force?"1":"",preSave:preSave?"1":"",
+      part:part?String(part):"",parts:parts?String(parts):""});
     if(r&&r.ok&&r.url){
-      if(billsCache&&billsCache.length>1){                 // keep the cache in step so the dashboard shows it
-        const idx=billHeaderIndex(billsCache),bi=idx["BillNo"],li=idx["PayLink"];
-        if(bi!==undefined&&li!==undefined)for(let i=1;i<billsCache.length;i++){
-          if(String(billsCache[i][bi]).trim()===String(meta.billNo).trim()){billsCache[i][li]=r.url;break;}}
+      if(!part||part===1){            // only part 1 owns PayLink / the QR; later parts live in SplitsJSON
+        if(billsCache&&billsCache.length>1){               // keep the cache in step so the dashboard shows it
+          const idx=billHeaderIndex(billsCache),bi=idx["BillNo"],li=idx["PayLink"];
+          if(bi!==undefined&&li!==undefined)for(let i=1;i<billsCache.length;i++){
+            if(String(billsCache[i][bi]).trim()===String(meta.billNo).trim()){billsCache[i][li]=r.url;break;}}
+        }
+        payLinkJustMade={no:String(meta.billNo).trim(),url:r.url}; // the QR and the message read it from here,
+        if(payLinkSkipped===payLinkJustMade.no)payLinkSkipped="";  // not from the cached sheet, which can lag
       }
-      payLinkJustMade={no:String(meta.billNo).trim(),url:r.url};   // the QR and the message read it from here,
-      if(payLinkSkipped===payLinkJustMade.no)payLinkSkipped="";    // not from the cached sheet, which can lag
       return {url:r.url,id:r.id||"",error:""};
     }
     return {url:"",error:(r&&r.message)||"no link returned"};
@@ -1173,21 +1227,107 @@ let payLinkJustMade={no:"",url:""},payLinkSkipped="";
 function payLinkBox(statusId){
   return el(statusId==="n_status"?"n_paylink":statusId==="r_status2"?"r_paylink":statusId==="u_status2"?"u_paylink":"");
 }
+/* ---- SPLIT PAYMENT ----
+   2-4 parts, each its own Razorpay link or "manual" (QR / UPI id handed over by
+   hand). Amounts are pre-filled equal and must still add up to the grand total.
+   A split bill prints no QR — the parts are listed instead. */
+function splitPrefix(statusId){return statusId==="n_status"?"n":statusId==="r_status2"?"r":statusId==="u_status2"?"u":"";}
+function splitOn(p){const b=el(p+"_split");return !!(b&&b.checked);}
+function splitCount(p){const v=parseInt(el(p+"_splitn").value,10)||2;return Math.max(2,Math.min(4,v));}
+function splitGrandFor(p){
+  if(p==="n")return computeTotals(readLines("n_lines"),parseFloat(el("n_disc").value)||0,parseFloat(el("n_gst").value)||0,0).grand;
+  if(p==="u")return computeTotals(readLines("u_lines"),parseFloat(el("u_disc").value)||0,parseFloat(el("u_gst").value)||0,0).grand;
+  if(p==="r")return isSettle()?settleTotals().grand
+    :computeTotals(readLines("r_nextlines"),parseFloat(el("r_disc").value)||0,parseFloat(el("r_gst").value)||0,renewAdj()).grand;
+  return 0;
+}
+/* Equal parts to the paisa; the last one absorbs the rounding so the sum is exact. */
+function splitEqual(grand,n){
+  const g=Math.round((Number(grand)||0)*100), base=Math.floor(g/n), out=[];
+  for(let i=0;i<n;i++)out.push((i===n-1?(g-base*(n-1)):base)/100);
+  return out;
+}
+function renderSplitRows(p,reset){
+  const host=el(p+"_splitRows");if(!host)return;
+  const n=splitCount(p);
+  const old=reset?[]:readSplitRows(p);
+  const amts=splitEqual(splitGrandFor(p),n);
+  let h="";
+  for(let i=0;i<n;i++){
+    const prev=old[i];
+    const amt=(prev&&!reset)?prev.amount:amts[i];
+    const me=(prev&&!reset)?prev.method:"link";
+    h+=`<div class="splitrow"><span class="lb">Part ${i+1}</span>`+
+       `<input type="number" step="0.01" min="0" data-sa="${i}" value="${money(amt)}">`+
+       `<select data-sm="${i}"><option value="link"${me==="link"?" selected":""}>Link</option>`+
+       `<option value="manual"${me==="manual"?" selected":""}>Manual</option></select></div>`;
+  }
+  host.innerHTML=h;
+  host.querySelectorAll("[data-sa],[data-sm]").forEach(x=>{x.oninput=()=>splitSum(p);x.onchange=()=>splitSum(p);});
+  splitSum(p);
+}
+function readSplitRows(p){
+  const host=el(p+"_splitRows");if(!host)return [];
+  const out=[];
+  host.querySelectorAll(".splitrow").forEach((row,i)=>{
+    const a=row.querySelector("[data-sa]"),m=row.querySelector("[data-sm]");
+    out.push({n:i+1,amount:Math.round((parseFloat(a.value)||0)*100)/100,method:m.value});
+  });
+  return out;
+}
+function splitSum(p){
+  const rows=readSplitRows(p),grand=Math.round(splitGrandFor(p)*100)/100;
+  const sum=Math.round(rows.reduce((s,r)=>s+r.amount,0)*100)/100;
+  const el2=el(p+"_splitSum");if(!el2)return sum;
+  const ok=Math.abs(sum-grand)<0.01;
+  el2.textContent=`₹${money(sum)} of ₹${money(grand)}`;
+  el2.className="splitsum "+(ok?"good":"bad");
+  return sum;
+}
+function syncSplitBox(p){
+  const w=el(p+"_splitBox");if(!w)return;
+  const on=splitOn(p);
+  w.classList.toggle("hidden",!on);
+  if(on)renderSplitRows(p,true);
+}
 /* Runs BEFORE the bill row is written, so a failure costs nothing: nothing is saved
    and nothing is sent. Retries twice because the first call can time out while the
    script is busy. */
-async function ensurePayLink(meta,t,statusId){
-  const box=payLinkBox(statusId);
-  if(box&&!box.checked){payLinkSkipped=String(meta.billNo).trim();return {ok:true,url:"",id:"",skipped:true};}
+async function makeOneLink(meta,statusId,label,amount,part,parts){
   const waits=[0,2000,5000];let last="";
   for(let i=0;i<waits.length;i++){
     if(waits[i])await new Promise(r=>setTimeout(r,waits[i]));
-    setStatus(statusId,`Making pay link for ${meta.billNo}${i?` — retry ${i}`:""}…`,"info");
-    const pl=await createPayLink(meta,t,false,true);
+    setStatus(statusId,`Making pay link${label} for ${meta.billNo}${i?` — retry ${i}`:""}…`,"info");
+    const pl=await createPayLink(meta,{grand:amount},false,true,part,parts,amount);
     if(pl.url)return {ok:true,url:pl.url,id:pl.id||""};
     last=pl.error||"unknown error";
   }
   return {ok:false,url:"",id:"",error:last};
+}
+async function ensurePayLink(meta,t,statusId){
+  const box=payLinkBox(statusId);
+  if(box&&!box.checked){payLinkSkipped=String(meta.billNo).trim();return {ok:true,url:"",id:"",skipped:true};}
+  const p=splitPrefix(statusId);
+  if(p&&splitOn(p)){
+    const rows=readSplitRows(p);
+    const grand=Math.round((t.grand||0)*100)/100;
+    const sum=Math.round(rows.reduce((s,r)=>s+r.amount,0)*100)/100;
+    if(Math.abs(sum-grand)>=0.01)
+      return {ok:false,error:`split parts add up to ₹${money(sum)}, but the bill is ₹${money(grand)}`};
+    if(rows.some(r=>!(r.amount>0)))return {ok:false,error:"every part needs an amount above 0"};
+    const splits=[];
+    for(let i=0;i<rows.length;i++){
+      const r=rows[i];
+      if(r.method==="manual"){splits.push({n:r.n,amount:r.amount,method:"manual",url:"",id:"",paid:false});continue;}
+      const got=await makeOneLink(meta,statusId,` (part ${r.n} of ${rows.length})`,r.amount,r.n,rows.length);
+      if(!got.ok)return {ok:false,error:`part ${r.n}: ${got.error}`};
+      splits.push({n:r.n,amount:r.amount,method:"link",url:got.url,id:got.id,paid:false});
+    }
+    const first=splits.find(s=>s.method==="link")||{url:"",id:""};
+    return {ok:true,url:first.url,id:first.id,splits:splits};
+  }
+  const one=await makeOneLink(meta,statusId,"",t.grand,0,0);
+  return one.ok?{ok:true,url:one.url,id:one.id}:{ok:false,url:"",id:"",error:one.error};
 }
 function payLinkFor(billNo){
   const no=String(billNo).trim();
@@ -1200,18 +1340,26 @@ function payLinkFor(billNo){
     return String(billsCache[i][li]||"").trim();
   return "";
 }
-function waMessage(client,isQuote,payUrl){
+function waMessage(client,isQuote,payUrl,splits,grand){
+  if(isQuote)return `Hi ${client||""}, here is your quote. Let us know if you'd like to go ahead and we'll confirm your plan. Thank you!`;
+  if(splits&&splits.length>1){
+    // every part names its own amount, so there is no doubt which link pays what
+    let h=`Hi ${client||""}, your bill has been generated.\nTotal ₹${money(grand)}, payable in ${splits.length} parts.\n`;
+    splits.forEach(s=>{
+      h+=`\nPart ${s.n} of ${splits.length} — ₹${money(s.amount)}`;
+      h+=s.url?`\n${s.url}`:`\nQR sent separately`;
+    });
+    return h+`\n\nPlease process the payment at your earliest convenience. Thank you!`;
+  }
   const pay=payUrl?`\n\nPay here: ${payUrl}`:"";
-  return isQuote
-    ? `Hi ${client||""}, here is your quote. Let us know if you'd like to go ahead and we'll confirm your plan. Thank you!`
-    : `Hi ${client||""}, your bill has been generated. Please process the payment at your earliest convenience. Thank you!${pay}`;
+  return `Hi ${client||""}, your bill has been generated. Please process the payment at your earliest convenience. Thank you!${pay}`;
 }
 function showWaChatLink(statusId,meta,fname){
   const ph=waPhone(meta.phone);
   const s=el(statusId);if(!s)return;
   const saved=`${meta.quote?"Quote":"Bill"} saved${fname?` as <b>${fname}</b>`:""}${meta.quote?" (not written to the sheet)":""}.`;
   if(!ph){s.innerHTML=`${saved} <span class="subtle">No phone on file — open the chat manually.</span>`;s.className="status info";return;}
-  const link=waAnchor(meta.phone,waMessage(meta.client,meta.quote,meta.quote?"":payLinkFor(meta.billNo)),`Open ${meta.client||"client"}'s chat →`,"color:var(--accent);font-weight:700");
+  const link=waAnchor(meta.phone,waMessage(meta.client,meta.quote,meta.quote?"":payLinkFor(meta.billNo),meta.quote?null:meta.splits,meta.grandTotal),`Open ${meta.client||"client"}'s chat →`,"color:var(--accent);font-weight:700");
   s.innerHTML=`${saved} Opening WhatsApp — attach it from Downloads. ${link}`;
   s.className="status ok";
 }
@@ -1252,6 +1400,7 @@ function downloadBlob(blob,fname){
    attach button is one step away. The manual link stays as a fallback in case
    the browser blocks the hand-off. */
 async function sendWhatsApp(meta,t,statusId){
+  meta.grandTotal=t.grand;
   const safe=String(meta.client||"client").replace(/[^A-Za-z0-9]+/g,"_");
   const fname=meta.quote?`Quote_${safe}.png`:`Bill_${meta.billNo}.png`;
   const blob=await invoiceBlob();
@@ -1261,7 +1410,7 @@ async function sendWhatsApp(meta,t,statusId){
   });
   if(statusId)showWaChatLink(statusId,meta,fname);
   if(!waPhone(meta.phone))return;
-  setTimeout(()=>{openWa(meta.phone,waMessage(meta.client,meta.quote,meta.quote?"":payLinkFor(meta.billNo)));},700);   // let the download commit before handing off
+  setTimeout(()=>{openWa(meta.phone,waMessage(meta.client,meta.quote,meta.quote?"":payLinkFor(meta.billNo),meta.quote?null:meta.splits,meta.grandTotal));},700);   // let the download commit before handing off
 }
 
 /* rebuild invoice meta/lines/totals from an already-saved bill row — used for the dashboard download/delete menu */
@@ -1443,6 +1592,7 @@ async function validateAndSave(meta,lines,t,statusId){
   setStatus(statusId,"Saving…","info");
   const obj=billObject(meta,lines,t);
   if(pl.url){obj.PayLink=pl.url;obj.PayLinkId=pl.id||"";}   // written with the row, not after it
+  if(pl.splits){obj.SplitsJSON=JSON.stringify(pl.splits);meta.splits=pl.splits;}  // parts ride in their own column
   const res=await billsApiCall("appendBill",{payload:JSON.stringify(obj)});
   if(res&&res.ok){
     if(billsCache&&billsCache.length){const headers=billsCache[0].map(h=>String(h).trim());billsCache.push(headers.map(h=>(h in obj)?obj[h]:""));} // keep cache live so the next number advances
@@ -1498,6 +1648,7 @@ function resetNewBill(){
   el("n_slots").querySelectorAll("input").forEach(c=>{c.checked=false;c.closest(".chk").classList.remove("on");});
   el("n_km").value=0;el("n_delprice").value=0;
   el("n_delsplit").checked=false;syncDelSplitRow();
+  el("n_split").checked=false;syncSplitBox("n");
   el("n_disc").value=0;el("n_gst").value=5;
   el("n_billdate").value=keyOf(dateOnly(new Date()));
   el("n_lines").innerHTML="";   // drop any added meal / custom lines too
@@ -1585,8 +1736,19 @@ function dashRows(){
   if(!billsCache||billsCache.length<2)return [];
   const idx=billHeaderIndex(billsCache);const out=[];
   for(let i=1;i<billsCache.length;i++){const r=billsCache[i];const g=k=>{const j=idx[k];return (j===undefined||j>=r.length)?"":r[j];};
-    out.push({billNo:g("BillNo"),client:g("Client"),phone:g("Phone"),plan:g("Plan"),start:toDt(g("Start")),end:toDt(g("End")),grand:g("GrandTotal"),paid:String(g("PaidStatus")||"Unpaid"),url:String(g("BillUrl")||"").trim(),url2:String(g("PayLink")||"").trim()});}
+    out.push({billNo:g("BillNo"),client:g("Client"),phone:g("Phone"),plan:g("Plan"),start:toDt(g("Start")),end:toDt(g("End")),grand:g("GrandTotal"),paid:String(g("PaidStatus")||"Unpaid"),url:String(g("BillUrl")||"").trim(),url2:String(g("PayLink")||"").trim(),splits:parseSplits(g("SplitsJSON"))});}
   return out;
+}
+/* Parts of a split bill, read back from the sheet for the dashboard. */
+function parseSplits(raw){
+  const t=String(raw||"").trim();if(!t)return null;
+  try{const a=JSON.parse(t);return (a&&a.length)?a:null;}catch(e){return null;}
+}
+function splitTag(r){
+  const sp=r.splits;if(!sp||sp.length<2)return "";
+  const done=sp.filter(s=>s.paid).length;
+  const manual=sp.some(s=>s.method==="manual");
+  return ` <span class="rowtag${done===sp.length?"":" exp"}" title="${manual?"Has a manual part — tick Paid by hand once collected":"Razorpay tracks each part"}">${done}/${sp.length} paid</span>`;
 }
 function pillHtml(r){return `<label class="paidchk"><input type="checkbox" data-bill="${r.billNo}" ${r.paid.toLowerCase()==="paid"?"checked":""}><span>Paid</span></label>`;}
 function bindPills(scopeId){
@@ -1675,7 +1837,7 @@ function applyDashFilter(){
     var open=searching?true:!!dashMonthOpen[k];
     html+=`<div style="margin-top:8px"><div class="oldhead" data-mk="${k}">${open?"▾":"▸"} ${monthLabel_(k)} (${groups[k].length})</div>`+
       `<div class="monthwrap ${open?"":"hidden"}" data-mw="${k}"><div style="overflow-x:auto"><table class="dtable">${head}<tbody>`+
-      groups[k].map(r=>`<tr><td>${r.url?`<a href="${r.url}" target="_blank" rel="noopener" class="billlink" title="Open the archived bill image">${r.billNo}</a>`:`<span class="billlink gen" data-genimg="${r.billNo}" title="No image yet — tap to generate and view it">${r.billNo}</span>`}</td><td><b class="clientlink" data-name="${String(r.client).replace(/"/g,"&quot;")}" style="cursor:pointer;color:var(--navy);text-decoration:underline">${r.client}</b></td><td>${phoneCell(r.phone)}</td><td>${dtstr(r.start)}</td><td>${dtstr(r.end)}</td><td>₹${money(r.grand)}</td><td>${pillHtml(r)}</td><td><div class="rowmenu" data-name="${String(r.client).replace(/"/g,"&quot;")}" data-start="${r.start?keyOf(r.start):""}" data-end="${r.end?keyOf(r.end):""}"><button class="rowmenu-btn" data-menubtn="${r.billNo}">⋮</button><div class="rowmenu-pop" data-menupop="${r.billNo}"><button class="rowmenu-item" data-busage>Check usage</button><button class="rowmenu-item" data-paylink="${r.billNo}">${r.url2?"Copy pay link":"Create pay link"}</button><button class="rowmenu-item" data-dl="${r.billNo}">Download image</button><button class="rowmenu-item danger" data-delbill="${r.billNo}">Delete bill</button></div></div></td></tr>`).join("")+
+      groups[k].map(r=>`<tr><td>${r.url?`<a href="${r.url}" target="_blank" rel="noopener" class="billlink" title="Open the archived bill image">${r.billNo}</a>`:`<span class="billlink gen" data-genimg="${r.billNo}" title="No image yet — tap to generate and view it">${r.billNo}</span>`}</td><td><b class="clientlink" data-name="${String(r.client).replace(/"/g,"&quot;")}" style="cursor:pointer;color:var(--navy);text-decoration:underline">${r.client}</b></td><td>${phoneCell(r.phone)}</td><td>${dtstr(r.start)}</td><td>${dtstr(r.end)}</td><td>₹${money(r.grand)}</td><td>${pillHtml(r)}${splitTag(r)}</td><td><div class="rowmenu" data-name="${String(r.client).replace(/"/g,"&quot;")}" data-start="${r.start?keyOf(r.start):""}" data-end="${r.end?keyOf(r.end):""}"><button class="rowmenu-btn" data-menubtn="${r.billNo}">⋮</button><div class="rowmenu-pop" data-menupop="${r.billNo}"><button class="rowmenu-item" data-busage>Check usage</button><button class="rowmenu-item" data-paylink="${r.billNo}">${r.url2?"Copy pay link":"Create pay link"}</button><button class="rowmenu-item" data-dl="${r.billNo}">Download image</button><button class="rowmenu-item danger" data-delbill="${r.billNo}">Delete bill</button></div></div></td></tr>`).join("")+
       `</tbody></table></div></div></div>`;
   });
   el("d_table").innerHTML=html;
@@ -1800,6 +1962,7 @@ function openUsageBill(){
   el("u_billCard").classList.remove("hidden");
   el("u_delprice").value=0;el("u_disc").value=0;el("u_gst").value=5;
   el("u_delsplit").checked=false;syncUDelSplitRow();
+  el("u_split").checked=false;syncSplitBox("u");
   el("u_billdate").value=keyOf(dateOnly(new Date()));
   updateUPlanHead();
   uRender(false);
@@ -1909,6 +2072,11 @@ el("n_clear").addEventListener("click",()=>{resetNewBill();setStatus("n_status",
   const b=el(id);if(!b)return;
   try{const v=localStorage.getItem("fw_"+id);if(v!==null)b.checked=(v==="1");}catch(e){}
   b.addEventListener("change",function(){try{localStorage.setItem("fw_"+id,b.checked?"1":"0");}catch(e){}});
+});
+["n","r","u"].forEach(function(p){
+  const b=el(p+"_split");if(!b)return;
+  b.addEventListener("change",()=>syncSplitBox(p));
+  el(p+"_splitn").addEventListener("change",()=>renderSplitRows(p,true));
 });
 el("n_save").addEventListener("click",async()=>{try{const meta=gatherNewMeta();const lines=readLines("n_lines");const t=computeTotals(lines,meta.discPct,meta.gstPct,0);await validateAndSave(meta,lines,t,"n_status");}catch(e){setStatus("n_status","Error: "+e.message,"err");}});
 el("n_quote").addEventListener("click",async()=>{try{
