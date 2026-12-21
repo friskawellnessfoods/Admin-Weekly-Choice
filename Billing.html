@@ -78,6 +78,12 @@
   .drill-b td{padding:7px 13px;border-bottom:1px solid #f0f2f7}
   .drill-b tr:last-child td{border-bottom:none}
   .drill-b td.r{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .dsum{padding:9px 13px;background:#fbfcfe;border-bottom:1px solid var(--line)}
+  .dsumrow{display:flex;gap:10px;align-items:baseline;margin:3px 0}
+  .dsumlab{flex:0 0 62px;font-size:.66rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700}
+  .dsumvals{display:flex;gap:6px;flex-wrap:wrap}
+  .dsumchip{border:1.5px solid var(--line);border-radius:999px;padding:2px 9px;font-size:.76rem;background:#fff;white-space:nowrap}
+  .dsumchip b{color:var(--navy);font-variant-numeric:tabular-nums}
   .kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #f0f2f7;font-size:.9rem}
   .kv:last-child{border-bottom:none}.kv .k{color:var(--muted)}.kv .v{font-weight:600}
   .note{border-radius:12px;padding:11px 13px;font-size:.85rem;margin-top:12px}
@@ -774,11 +780,33 @@ function drillRows(u,key){
   if(key==="paused")return (u.pausedDates||[]).map(d=>[dtstr(d),""]);
   return [];
 }
+/* Deliveries by location and by slot, above the date list. Grouped on the
+   trimmed lowercase text so "ZF office" and "ZF Office" count as one place;
+   the first spelling seen is the one shown. */
+function drillTally_(rows,pick,blank){
+  const m=new Map();
+  rows.forEach(r=>{
+    const raw=String(pick(r)||"").trim()||blank;
+    const k=raw.toLowerCase(),hit=m.get(k);
+    if(hit)hit.n++;else m.set(k,{label:raw,n:1});
+  });
+  return Array.from(m.values()).sort((a,b)=>b.n-a.n||a.label.localeCompare(b.label));
+}
+function drillSummary(u,key){
+  if(key!=="deliveries")return "";
+  const rows=u.deliveryDetail||[];
+  if(!rows.length)return "";
+  const line=(lab,arr)=>arr.length?`<div class="dsumrow"><span class="dsumlab">${lab}</span><span class="dsumvals">`+
+    arr.map(x=>`<span class="dsumchip">${x.label} <b>${x.n}</b></span>`).join("")+`</span></div>`:"";
+  return `<div class="dsum">`+line("Location",drillTally_(rows,r=>r.loc,"No location"))+
+                              line("Slot",drillTally_(rows,r=>r.slot,"No slot"))+`</div>`;
+}
 function renderDrill(hostId,u,key){
   const host=el(hostId);if(!host)return;
   if(!key){host.innerHTML="";return;}
   const rows=drillRows(u,key);
   host.innerHTML=`<div class="drill"><div class="drill-h"><span>${DRILL_TITLE[key]||""} (${rows.length})</span><span class="drill-x" data-drillx>✕</span></div>`+
+    drillSummary(u,key)+
     (rows.length?`<div class="drill-b"><table><tbody>`+rows.map(r=>`<tr><td>${r[0]}</td><td class="r">${r[1]}</td></tr>`).join("")+`</tbody></table></div>`
                 :`<div class="drill-b"><table><tbody><tr><td style="color:var(--muted)">None.</td></tr></tbody></table></div>`)+
     `</div>`;
