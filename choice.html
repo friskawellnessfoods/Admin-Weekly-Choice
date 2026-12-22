@@ -793,6 +793,9 @@
 
         <button class="btn" id="authContinueBtn" onclick="authContinue(event)">Continue</button>
         <div class="admin-note" id="adminNote" style="display:none;">Admin mode — password not required</div>
+        <label id="testViewWrap" style="display:none; margin-top:14px; font-size:13px; text-align:center; cursor:pointer;">
+          <input type="checkbox" id="testView" style="width:auto; vertical-align:middle;"> View as client (test — Submit saves nothing)
+        </label>
       </div>
 
       <!-- step 2: password -->
@@ -848,6 +851,10 @@
         <button class="logout-btn" onclick="doLogout()">Log out</button>
       </div>
     </div>
+  </div>
+
+  <div class="bl-daynote" id="testBar" style="display:none; margin:10px 14px 34px; text-align:center;">
+    <b>Test view:</b> this is what the client sees with the payment lock on. Submit saves nothing.
   </div>
 
   <div class="tabbar" id="tabbar" style="display:none;"></div>
@@ -1027,7 +1034,13 @@ let SLOT_DEFAULTS = null;   // {"Morning":"loc","Afternoon":"loc",...} or null
 /* ========= CONFIG ========= */
 const ADMIN_MODE = true;              // admin repo = true, client repo = false
 const CUTOFF_HOUR = 4;                // orders for a day close at 04:00 IST that morning
-const CUTOFF_ENABLED = !ADMIN_MODE;   // admin = no cutoff, client = cutoff on
+let CUTOFF_ENABLED = !ADMIN_MODE;     // admin = no cutoff, client = cutoff on
+
+/* Admin only: "View as client" on the sign-in screen. Shows the popup, the
+   cutoff and the payment lock exactly as the client gets them, even while
+   PAY_LOCK is off. Submit goes through every check but saves nothing. */
+let TEST_VIEW = false;
+function asAdmin(){ return ADMIN_MODE && !TEST_VIEW; }
 
 let MASTER_CLIENTS = [];              // admin name search cache
 
@@ -1155,6 +1168,9 @@ async function authContinue(ev){
   try {
     // admin repo: no password, straight in
     if (ADMIN_MODE) {
+      TEST_VIEW = $id('testView').checked;
+      CUTOFF_ENABLED = TEST_VIEW;
+      $id('testBar').style.display = TEST_VIEW ? 'block' : 'none';
       const d = await apiPost("getClient", { phone });
       btn.classList.remove("loading");
       if (!d || !d.client || !d.client.found) return authError('Client not found.');
@@ -1454,7 +1470,7 @@ async function bootClient(client, menu, phone, billing){
 let BILLING_HOLD = { blocked: false };
 
 function holdActive(){
-  return !ADMIN_MODE && !!(BILLING_HOLD && BILLING_HOLD.blocked);
+  return !asAdmin() && !!(BILLING_HOLD && BILLING_HOLD.blocked);
 }
 
 /* swaps the Order tab between the picker and the hold notice */
@@ -1893,7 +1909,7 @@ function dueBills(){ return PAY ? PAY.bills.filter(b => b.status === 'due') : []
 function lockingBills(){ return dueBills().filter(b => b.locks); }
 
 function payLocked(date){
-  return !ADMIN_MODE && !!(PAY && PAY.lockOn && PAY.lockAfter && date > PAY.lockAfter);
+  return !asAdmin() && !!(PAY && (PAY.lockOn || TEST_VIEW) && PAY.lockAfter && date > PAY.lockAfter);
 }
 function payLockedAll(){
   return VISIBLE_DATES.length > 0 && VISIBLE_DATES.every(payLocked);
@@ -1912,12 +1928,12 @@ function payTarget(b){
 }
 
 function loadBilling(fresh){
-  if (ADMIN_MODE) return Promise.resolve();
   if (PAY_WAIT && !fresh) return PAY_WAIT;
-  const a = readAuth();
-  if (!a || !a.token) return Promise.resolve();
+  const a = ADMIN_MODE ? null : readAuth();
+  if (!ADMIN_MODE && (!a || !a.token)) return Promise.resolve();
+  const who = ADMIN_MODE ? { phone: $id('phone').value.trim(), admin: '1' } : { phone: a.phone, token: a.token };
 
-  PAY_WAIT = apiPost('getMyBilling', { phone: a.phone, token: a.token, fresh: fresh ? '1' : '' })
+  PAY_WAIT = apiPost('getMyBilling', Object.assign(who, { fresh: fresh ? '1' : '' }))
     .then(r => {
       if (r && r.ok) { PAY = r; PAY_ERROR = ''; }
       else PAY_ERROR = (r && r.message) || 'Could not load your bills right now.';
@@ -2011,7 +2027,6 @@ function renderBills(){
   if (!top || !past) return;
   past.innerHTML = '';
 
-  if (ADMIN_MODE) { top.innerHTML = '<div class="box st-pending">Bills show only in the client\u2019s own login. Use Friska Billing to see them.</div>'; return; }
   if (!PAY) {
     top.innerHTML = '<div class="box st-pending">' + esc(PAY_WAIT ? 'Loading your bills\u2026' : (PAY_ERROR || 'Could not load your bills right now.')) + '</div>';
     return;
@@ -2040,7 +2055,7 @@ async function payRecheck(btn){
 function renderHomeBill(){
   const host = $id('homeBill');
   if (!host) return;
-  const due = ADMIN_MODE ? [] : dueBills();
+  const due = dueBills();
   if (!due.length) { host.innerHTML = ''; return; }
   const total = due.reduce((s, b) => s + b.dueAmount, 0);
   const first = due.slice().sort((a, b) => a.graceEnd < b.graceEnd ? -1 : 1)[0];
@@ -2075,7 +2090,7 @@ function payDayNote(date){
 
 /* the reminder after sign-in: once per visit, never over another popup */
 function payReminder(){
-  if (PAY_POPPED || ADMIN_MODE || holdActive() || anyModalOpen()) return;
+  if (PAY_POPPED || asAdmin() || holdActive() || anyModalOpen()) return;
   if ($id('defaultsModal').style.display === 'flex') return;
   if (!lockingBills().length || CURRENT_TAB === 'usage') return;
   PAY_POPPED = true;
@@ -3288,7 +3303,7 @@ async function saveCurrentDay(btn) {
   const params = new URLSearchParams();
   params.append("action", "submitOrder");
   params.append("payload", JSON.stringify(payload));
-  if (ADMIN_MODE) params.append("admin", "1");
+  if (ADMIN_MODE) params.append(TEST_VIEW ? "preview" : "admin", "1");
 
   try {
 
@@ -3388,7 +3403,7 @@ async function saveCurrentDay(btn) {
      Cancelling is always allowed, and a day already ordered and left as it
      was is simply not sent again. */
   NOT_SENT = {};
-  if (!ADMIN_MODE) {
+  if (!asAdmin()) {
     if (PAY_WAIT) await Promise.race([PAY_WAIT, new Promise(r => setTimeout(r, 5000))]);
 
     const locked  = allDays.filter(d => !d.cancel && payLocked(d.date));
@@ -3431,7 +3446,7 @@ async function saveCurrentDay(btn) {
   params.append("action", "submitOrder");
   params.append("payload", JSON.stringify(payload));
 
-  if (ADMIN_MODE) params.append("admin", "1");
+  if (ADMIN_MODE) params.append(TEST_VIEW ? "preview" : "admin", "1");
 
   try {
     const res = await fetch(API_URL, {
@@ -3616,6 +3631,7 @@ function generateSummary() {
     html += `</div>`;
   });
 
+  if (TEST_VIEW) html = '<div class="bl-daynote"><b>Test view:</b> nothing was saved.</div>' + html;
   const waiting = VISIBLE_DATES.filter(d => NOT_SENT[d]);
   if (waiting.length)
     html += '<div class="bl-daynote"><b>Not submitted:</b> ' + esc(dayNames(waiting)) +
@@ -3899,6 +3915,8 @@ function openOrdersPage(){
   if (wrap) wrap.style.display = 'block';
   const note = document.getElementById('adminNote');
   if (note) note.style.display = 'block';
+  const tv = document.getElementById('testViewWrap');
+  if (tv) tv.style.display = 'block';
   // preload master clients once (POST → doPost, where getMasterClientsAll lives)
   const _mp = new URLSearchParams();
   _mp.append("action", "getMasterClientsAll");
