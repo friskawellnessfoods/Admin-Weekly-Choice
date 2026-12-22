@@ -132,6 +132,27 @@
   #invoice .qr .sub{font-size:8.5px;color:var(--muted);line-height:1.3}
   #invoice .snote{padding:9px 20px;font-size:11px;color:var(--muted);font-style:italic;border-top:1px solid #eef1f7;line-height:1.5}
   #invoice .footnote{padding:8px 20px 14px;font-size:10px;color:var(--muted);font-style:italic}
+  /* ---- bulk renew: one tab per client on top of the Renew view ---- */
+  .bulkbar{position:sticky;top:0;z-index:60;background:#fff;border-radius:16px;box-shadow:0 10px 30px rgba(20,33,62,.12);padding:10px 12px;margin-bottom:16px}
+  .bulkbar.hidden{display:none}
+  .btabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+  .btab{flex:0 0 auto;display:flex;align-items:center;border:1.5px solid var(--line);border-radius:12px;background:#fbfcfe;cursor:pointer;max-width:210px}
+  .btab button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;text-align:left}
+  .btab .go{padding:8px 11px;min-width:0}
+  .btab .go b{display:block;font-size:.84rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .btab .go span{font-size:.7rem;color:var(--muted);font-weight:600;white-space:nowrap}
+  .btab .x{padding:8px 10px 8px 2px;color:var(--muted);font-weight:700}
+  .btab.saved{border-color:#bfe8d6;background:var(--accent-soft)}.btab.saved .go span{color:var(--credit)}
+  .btab.err{border-color:var(--pause-line);background:var(--pause-bg)}.btab.err .go span{color:var(--debit)}
+  .btab.on{background:var(--navy);border-color:var(--navy);color:#fff}.btab.on .go span,.btab.on .x{color:#cfd8ff}
+  .bulkact{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .bulkact .status{flex:1;margin:0}
+  .bulkact .btn{padding:9px 13px;font-size:.85rem}
+  #tab-renew.busy .card,#tab-renew.busy .btabs{pointer-events:none;opacity:.7}
+  #tab-renew.locked #r_historyCard,#tab-renew.locked #r_reconCard,#tab-renew.locked #r_usageCard .grid,
+  #tab-renew.locked #r_nextCard>:not(h2):not(.actions):not(.status){pointer-events:none;opacity:.6}
+  .fpick{width:19px;height:19px;accent-color:var(--accent);cursor:pointer;vertical-align:middle}
+  .fbar{position:sticky;bottom:10px;z-index:50;margin-top:12px}.fbar .btn{width:100%}
   /* ---- pay mode (billing.html?pay) ---- */
   .paynav{display:flex;align-items:center;gap:10px;margin-bottom:12px}
   .paynav .mo{flex:1;text-align:center;font-weight:800;color:var(--navy);font-size:1.05rem}
@@ -318,7 +339,15 @@
 
   <!-- RENEW -->
   <section id="tab-renew" class="hidden">
-    <div class="card">
+    <div class="bulkbar hidden" id="b_bar">
+      <div class="btabs" id="b_tabs"></div>
+      <div class="bulkact">
+        <div class="status info" id="b_status"></div>
+        <button class="btn btn-ghost" id="b_close">Close</button>
+        <button class="btn btn-primary" id="b_saveall">Save all</button>
+      </div>
+    </div>
+    <div class="card" id="r_findCard">
       <h2 class="sec">Find client</h2>
       <div class="row">
         <div class="field" style="flex:1 1 220px"><label>Client name</label><input id="r_client" list="r_clientNames" autocomplete="off" /><datalist id="r_clientNames"></datalist></div>
@@ -925,7 +954,7 @@ function allBillsForClient(rows,name){
   return out;
 }
 function lastBillForClient(rows,name){const l=allBillsForClient(rows,name);return l.length?l[0]:null;}
-let renewList=null,renewOrders=null,renewName="";
+let renewList=null,renewOrders=null,renewName="",renewSel=0;
 async function runRenew(force){
   const name=el("r_client").value.trim();
   if(!name){setStatus("r_status","Enter a client name.","err");return;}
@@ -941,6 +970,7 @@ async function runRenew(force){
   }catch(err){setStatus("r_status","Error: "+err.message,"err");}
 }
 function renderHistory(sel){
+  renewSel=sel;
   el("r_historyCard").classList.remove("hidden");
   el("r_history").innerHTML=`<thead><tr><th>Bill</th><th>Start</th><th>End</th><th>Total</th><th>Status</th></tr></thead><tbody>`+
     renewList.map((bl,i)=>`<tr data-i="${i}" style="cursor:pointer;${i===sel?"background:var(--accent-soft)":""}"><td><b>${bl.billNo}</b></td><td>${dtstr(bl.start)}</td><td>${dtstr(bl.end)}</td><td>₹${money(bl.grandTotal)}</td><td>${bl.paid}</td></tr>`).join("")+`</tbody>`;
@@ -1468,7 +1498,7 @@ async function sendWhatsApp(meta,t,statusId){
   const blob=await invoiceBlob();
   downloadBlob(blob,fname);
   if(!meta.quote)uploadBillImage(meta.billNo,blob).then(r=>{   // archive in the background, don't delay the hand-off
-    if(!r.url&&statusId){const s=el(statusId);if(s)s.innerHTML+=` <span style="color:var(--debit)">· not archived to Drive (${r.error})</span>`;}
+    if(!r.url&&statusId){const s=el(statusId);if(s)s.innerHTML+=` <span style="color:var(--debit)">· bill ${meta.billNo} not archived to Drive (${r.error})</span>`;}
   });
   if(statusId)showWaChatLink(statusId,meta,fname);
   if(!waPhone(meta.phone))return;
@@ -1634,7 +1664,7 @@ function monthNameOf(d){return d?MONTH_FULL[d.getMonth()]:"";}
 function billObject(meta,lines,t){
   return {BillNo:meta.billNo,Date:keyOf(meta.billDate),Client:meta.client,Phone:meta.phone,Plan:meta.plan,Duration:meta.duration,Slots:meta.slots,Start:meta.start?keyOf(meta.start):"",End:meta.end?keyOf(meta.end):"",Items:meta.settle?settleItemsText(meta):itemsReadable(lines),LineItemsJSON:JSON.stringify(lines.filter(l=>l.qty>0).map(l=>({id:l.id,label:l.label,qty:l.qty,rate:l.rate}))),Food:money(t.food),Discount:meta.discPct,Gst:money(t.gst),Delivery:money(t.delivery),Adjustment:money(t.adjustment),GrandTotal:money(t.grand),PaidStatus:meta.paidStatus,Month:monthNameOf(meta.start)};
 }
-async function validateAndSave(meta,lines,t,statusId){
+async function validateAndSave(meta,lines,t,statusId,quiet){
   if(!meta.client){setStatus(statusId,"Enter client name.","err");return false;}
   if(!meta.billNo){setStatus(statusId,"Set a bill number.","err");return false;}
   setStatus(statusId,"Checking…","info");
@@ -1645,7 +1675,7 @@ async function validateAndSave(meta,lines,t,statusId){
   const pl=await ensurePayLink(meta,t,statusId);
   if(!pl.ok){
     setStatus(statusId,`Not saved — pay link failed: ${pl.error}`,"err");
-    alert(`Bill ${meta.billNo} has NOT been saved and nothing has been sent.\n\n`+
+    if(!quiet)alert(`Bill ${meta.billNo} has NOT been saved and nothing has been sent.\n\n`+
           `The payment link could not be created.\nReason: ${pl.error}\n\n`+
           `Press the button again to retry, or untick "Create payment link" to save and send `+
           `this bill with the plain UPI QR instead.`);
@@ -1694,7 +1724,14 @@ async function syncUnbilledHold(quiet){
 
 function followDismissed(){try{return JSON.parse(localStorage.getItem("friska_follow_dismiss")||"{}");}catch(e){return {};}}
 function followDismissSave(o){try{localStorage.setItem("friska_follow_dismiss",JSON.stringify(o));}catch(e){}}
-function openRenewFor(name){switchTab("renew");el("r_client").value=name;runRenew(false);}
+function openRenewFor(name){
+  if(bulk){                                                    // a batch is open: jump to that client's tab, or ask before dropping it
+    if(bulk.busy){alert("Bills are still being saved — wait for that to finish.");return;}
+    const i=bulk.items.findIndex(x=>normName(x.name)===normName(name));
+    if(i>=0){switchTab("renew");bulkLoad(i);return;}
+    if(!bulkClose())return;
+  }
+  switchTab("renew");el("r_client").value=name;runRenew(false);}
 function resetNewBill(){
   el("n_client").value="";
   el("n_phone").value="";
@@ -1856,10 +1893,10 @@ function renderDashboard(orders,inactiveSet){
   follow.sort((a,b)=>a.pending-b.pending);
   if(!follow.length)el("d_followups").innerHTML=`<div class="subtle">Nothing due for renewal.</div>`;
   else{
-    el("d_followups").innerHTML=`<div style="overflow-x:auto"><table class="dtable"><thead><tr><th>Client</th><th>Phone</th><th>Status</th><th>Paid</th><th></th></tr></thead><tbody>`+
-      follow.map(r=>`<tr><td><b class="clientlink" data-name="${String(r.client).replace(/"/g,"&quot;")}" style="cursor:pointer;color:var(--navy);text-decoration:underline">${r.client}</b></td><td>${phoneCell(r.phone)}</td><td>${r.complete?'<span class="rowtag exp">due</span>':'<span class="rowtag">'+r.pending+'d left</span>'}</td><td>${pillHtml(r)}</td><td><button class="rm" data-followdis="${r.billNo}" data-ac="${r.activeCount}">×</button></td></tr>`).join("")+
-      `</tbody></table></div>`;
-    bindPills("d_followups");
+    el("d_followups").innerHTML=`<div style="overflow-x:auto"><table class="dtable"><thead><tr><th style="width:30px"><input type="checkbox" class="fpick" id="d_fall" title="Select all"></th><th>Client</th><th>Phone</th><th>Status</th><th></th></tr></thead><tbody>`+
+      follow.map(r=>`<tr><td><input type="checkbox" class="fpick" data-fpick="${r.billNo}"></td><td><b class="clientlink" data-name="${String(r.client).replace(/"/g,"&quot;")}" style="cursor:pointer;color:var(--navy);text-decoration:underline">${r.client}</b></td><td>${phoneCell(r.phone)}</td><td>${r.complete?'<span class="rowtag exp">due</span>':'<span class="rowtag">'+r.pending+'d left</span>'}</td><td><button class="rm" data-followdis="${r.billNo}" data-ac="${r.activeCount}">×</button></td></tr>`).join("")+
+      `</tbody></table></div><div class="fbar hidden" id="d_fbar"><button class="btn btn-primary" id="d_fmake"></button></div>`;
+    bindFollowPicks(follow);
     el("d_followups").querySelectorAll(".clientlink").forEach(nd=>{nd.onclick=()=>openRenewFor(nd.dataset.name);});
     el("d_followups").querySelectorAll("button[data-followdis]").forEach(b=>{b.onclick=()=>{const o=followDismissed();o[b.dataset.followdis]=parseInt(b.dataset.ac)||0;followDismissSave(o);renderDashboard(orders,inactiveSet);};});
   }
@@ -1960,6 +1997,232 @@ el("im_close").addEventListener("click",closeImgModal);
 el("im_done").addEventListener("click",closeImgModal);
 el("imgModal").addEventListener("click",function(e){if(e.target===this)closeImgModal();});
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!el("imgModal").classList.contains("hidden"))closeImgModal();});
+
+/* ===================== BULK RENEW ===================== */
+/* Tick clients in Follow-ups → they open together in the Renew view, one tab each.
+   There is still only one Renew form: switching tabs stashes what is on screen and
+   puts the other client's back, so every rule of a single renewal applies unchanged. */
+let bulk=null;                    // {items,cur,busy,payDefault}
+let followPicked=new Set();       // bill numbers ticked in Follow-ups
+function bindFollowPicks(follow){
+  const live=new Set(follow.map(r=>String(r.billNo)));
+  followPicked.forEach(no=>{if(!live.has(no))followPicked.delete(no);});
+  const boxes=Array.from(el("d_followups").querySelectorAll("[data-fpick]"));
+  const paint=()=>{
+    boxes.forEach(b=>{b.checked=followPicked.has(b.dataset.fpick);});
+    const n=followPicked.size;
+    el("d_fall").checked=n>0&&n===live.size;el("d_fall").indeterminate=n>0&&n<live.size;
+    el("d_fbar").classList.toggle("hidden",!n);
+    el("d_fmake").textContent=`Make ${n} bill${n===1?"":"s"}`;
+  };
+  boxes.forEach(b=>{b.onchange=()=>{if(b.checked)followPicked.add(b.dataset.fpick);else followPicked.delete(b.dataset.fpick);paint();};});
+  el("d_fall").onchange=e=>{followPicked=e.target.checked?new Set(live):new Set();paint();};
+  el("d_fmake").onclick=()=>openBulk(follow.filter(r=>followPicked.has(String(r.billNo))));
+  paint();
+}
+async function openBulk(rows){
+  if(!rows.length)return;
+  if(bulk&&!bulkClose())return;
+  const btn=el("d_fmake");btn.disabled=true;btn.textContent="Preparing…";
+  try{
+    const [bills,,orders]=await Promise.all([fetchBills(false),fetchPrices(false),fetchOrders(false)]);
+    const seen=new Set(),items=[];
+    rows.forEach(r=>{
+      const k=normName(r.client);if(seen.has(k))return;seen.add(k);      // one renewal per client
+      const list=allBillsForClient(bills,r.client);if(!list.length)return;
+      items.push({name:r.client,list,sel:Math.max(0,list.findIndex(b=>String(b.billNo)===String(r.billNo))),snap:null,grand:0,left:0,ownNo:false,tried:"",saved:null,err:""});
+    });
+    if(!items.length)throw new Error("no bills found for the ticked clients");
+    renewOrders=orders;
+    bulk={items,cur:-1,busy:false,payDefault:el("r_paylink").checked};
+    switchTab("renew");
+    el("b_bar").classList.remove("hidden");el("r_findCard").classList.add("hidden");
+    items.forEach((x,i)=>bulkLoad(i));                                    // works out every total up front
+    bulkLoad(0);
+    followPicked.clear();
+    setStatus("b_status",`${items.length} bills ready — check each tab, then save.`,"info");
+    window.scrollTo(0,0);
+  }catch(e){if(bulk)bulkReset();alert("Couldn't prepare the bills: "+e.message);}
+  finally{btn.disabled=false;btn.textContent=`Make ${rows.length} bill${rows.length===1?"":"s"}`;}
+}
+const BULK_VALS=["r_start","r_end","r_days","r_disc","r_gst","r_adjinput","r_billno","r_billdate","r_splitn"];
+function bulkStash(){
+  const it=bulk&&bulk.items[bulk.cur];if(!it)return;
+  const vals={};BULK_VALS.forEach(id=>{vals[id]=el(id).value;});
+  it.sel=renewSel;
+  it.snap={ctx:renewCtx,act:readLines("r_lines"),next:readLines("r_nextlines"),vals,settle:isSettle(),pay:el("r_paylink").checked,
+           split:splitOn("r")?readSplitRows("r"):null,msg:el("r_status2").innerHTML,cls:el("r_status2").className};
+}
+function bulkLoad(i){
+  bulkStash();
+  bulk.cur=i;
+  const it=bulk.items[i],s=it.snap;
+  renewList=it.list;renewName=it.name;
+  renewCtx=s?s.ctx:{prev:it.list[it.sel],rc:computeRenew(renewOrders,it.name,it.list[it.sel])};
+  renderHistory(it.sel);renderRenew();
+  if(s){
+    renderLines("r_lines",s.act);recalcRenewActual();
+    if(s.settle){el("r_settle").checked=true;applySettleMode();}
+    renderLines("r_nextlines",s.next,true);
+    BULK_VALS.forEach(id=>{el(id).value=s.vals[id];});
+    el("r_paylink").checked=s.pay;
+    recalcRenewNext();
+    if(s.split){
+      el("r_split").checked=true;syncSplitBox("r");
+      el("r_splitRows").querySelectorAll(".splitrow").forEach((row,n)=>{
+        row.querySelector("[data-sa]").value=money(s.split[n].amount);row.querySelector("[data-sm]").value=s.split[n].method;});
+      splitRecalc("r");
+    }
+    el("r_status2").innerHTML=s.msg;el("r_status2").className=s.cls;
+  }else{
+    el("r_paylink").checked=bulk.payDefault;el("r_splitn").value="2";
+    setStatus("r_status2","","info");
+  }
+  if(!it.saved&&!it.ownNo&&!it.tried)bulkNumber();
+  bulkSync();
+}
+/* Next free number, also skipping any used in this batch that the sheet may not show yet. */
+function bulkNumber(){
+  suggestBillNo("r_billno","r_start");
+  let n=parseInt(el("r_billno").value,10);
+  while(bulkTaken(n))n++;
+  el("r_billno").value=n;
+}
+function bulkTaken(no){
+  return bulk.items.some((x,i)=>i!==bulk.cur&&(x.saved?String(x.saved.meta.billNo):x.tried)===String(no));
+}
+/* Refresh the current tab's amount, then the tab strip and buttons. */
+function bulkSync(){
+  if(!bulk)return;
+  const it=bulk.items[bulk.cur];
+  if(it&&!it.saved){it.grand=renewPayload().t.grand;it.left=renewCtx.rc.pending;}
+  bulkPaint();
+}
+function bulkPaint(){
+  const cur=bulk.items[bulk.cur],esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;");
+  const host=el("b_tabs"),x=host.scrollLeft;
+  host.innerHTML=bulk.items.map((it,i)=>{
+    const sub=it.saved?`✓ Bill ${it.saved.meta.billNo} · ₹${money(it.saved.t.grand)}`
+      :it.err?`Not saved · ₹${money(it.grand)}`:`₹${money(it.grand)}${it.left?` · ${it.left}d left`:""}`;
+    return `<div class="btab${it.saved?" saved":it.err?" err":""}${i===bulk.cur?" on":""}"><button class="go" data-bgo="${i}"><b>${esc(it.name)}</b><span>${sub}</span></button>`+
+      (it.saved?"":`<button class="x" data-bx="${i}" title="Remove from this batch">✕</button>`)+`</div>`;
+  }).join("");
+  host.scrollLeft=x;
+  const left=bulk.items.filter(it=>!it.saved).length;
+  el("b_saveall").textContent=left?`Save all (${left})`:"All saved";
+  el("b_saveall").disabled=bulk.busy||!left;el("b_close").disabled=bulk.busy;
+  const done=!!(cur&&cur.saved);
+  el("tab-renew").classList.toggle("locked",done);el("tab-renew").classList.toggle("busy",bulk.busy);
+  el("r_save").disabled=el("r_quote").disabled=bulk.busy||done;el("r_wa").disabled=bulk.busy;
+}
+function bulkBusy(on){bulk.busy=on;bulkPaint();}
+/* Saves whichever client is on screen. Never throws; true once the row is in the sheet. */
+async function bulkSaveCurrent(){
+  const it=bulk.items[bulk.cur];
+  if(!it.saved){
+    it.err="";
+    if(!it.ownNo&&!it.tried)bulkNumber();
+    const p=renewPayload(),no=p.meta.billNo;
+    try{
+      if(bulkTaken(no))throw Object.assign(new Error(`Bill no ${no} is already used in this batch.`),{local:true});
+      if(el("r_paylink").checked&&!(p.t.grand>0))throw Object.assign(new Error('Nothing to collect — untick "Create payment link" to save this one.'),{local:true});
+      if(await validateAndSave(p.meta,p.lines,p.t,"r_status2",true))it.saved=p;
+      else it.err=el("r_status2").textContent;
+    }catch(e){
+      it.err=e.message;
+      if(!e.local){
+        /* The connection dropped, so the row may or may not have been written. Look for
+           it before calling this a failure, and hold the number so a retry can't bill twice. */
+        it.tried=no;
+        try{
+          await fetchBills(true);
+          const hit=allBillsForClient(billsCache,it.name).find(b=>String(b.billNo).trim()===no);
+          if(hit&&Math.abs(hit.grandTotal-p.t.grand)<0.02){it.saved=p;it.err="";}
+        }catch(e2){}
+      }
+    }
+    if(it.saved){el("r_billno").value=no;setStatus("r_status2",`Saved bill ${no}.`,"ok");}
+    else setStatus("r_status2",it.err,"err");
+  }
+  bulkStash();
+  return !!it.saved;
+}
+async function bulkSaveOne(){
+  if(bulk.busy)return;
+  bulkBusy(true);
+  try{await bulkSaveCurrent();}finally{bulkBusy(false);}
+}
+async function bulkSaveAll(){
+  if(bulk.busy)return;
+  bulkStash();
+  const todo=bulk.items.filter(it=>!it.saved);if(!todo.length)return;
+  if(!confirm(`Save ${todo.length} bill(s) to the sheet?\n\n`+
+    todo.map(it=>`${it.name} — ₹${money(it.grand)}${it.left?` (${it.left} day(s) left in current cycle)`:""}`).join("\n")+
+    `\n\nTotal ₹${money(todo.reduce((a,it)=>a+it.grand,0))}. Nothing is sent on WhatsApp.`))return;
+  bulkBusy(true);
+  let ok=0;
+  try{
+    for(let n=0;n<todo.length;n++){
+      setStatus("b_status",`Saving ${n+1} of ${todo.length} — ${todo[n].name}…`,"info");
+      bulkLoad(bulk.items.indexOf(todo[n]));
+      if(await bulkSaveCurrent())ok++;
+    }
+  }finally{
+    bulkBusy(false);
+    const bad=bulk.items.findIndex(it=>it.err&&!it.saved);
+    if(bad>=0)bulkLoad(bad);
+    setStatus("b_status",ok===todo.length?`${ok} saved.`:`${ok} saved, ${todo.length-ok} not saved — open the red tabs for the reason.`,ok===todo.length?"ok":"err");
+  }
+}
+/* Unsaved: save then send. Already saved: just send, never a second bill. */
+async function bulkSend(){
+  if(bulk.busy)return;
+  const it=bulk.items[bulk.cur];
+  bulkBusy(true);
+  try{
+    if(await bulkSaveCurrent()){
+      const {meta,lines,t}=it.saved;
+      buildInvoice(meta,lines,t);await sendWhatsApp(meta,t,"r_status2");
+    }
+  }catch(e){setStatus("r_status2","Error: "+e.message,"err");}
+  finally{bulkBusy(false);}
+}
+function bulkDrop(i){
+  if(bulk.busy)return;
+  if(bulk.items.length===1){bulkClose();return;}
+  bulkStash();
+  const cur=bulk.items[bulk.cur];
+  bulk.items.splice(i,1);bulk.cur=-1;
+  const at=bulk.items.indexOf(cur);
+  bulkLoad(at>=0?at:Math.min(i,bulk.items.length-1));
+}
+function bulkClose(){
+  if(bulk.busy)return false;
+  const left=bulk.items.filter(it=>!it.saved).length;
+  if(left&&!confirm(`${left} bill(s) in this batch are not saved. Close anyway?`))return false;
+  bulkReset();return true;
+}
+function bulkReset(){
+  el("r_paylink").checked=bulk.payDefault;
+  bulk=null;renewCtx=null;
+  el("b_bar").classList.add("hidden");el("r_findCard").classList.remove("hidden");
+  el("tab-renew").classList.remove("locked","busy");
+  ["r_save","r_quote","r_wa"].forEach(id=>{el(id).disabled=false;});
+  ["r_historyCard","r_usageCard","r_reconCard","r_nextCard"].forEach(id=>el(id).classList.add("hidden"));
+}
+el("b_tabs").addEventListener("click",e=>{
+  const x=e.target.closest("[data-bx]"),g=e.target.closest("[data-bgo]");
+  if(!bulk||bulk.busy)return;
+  if(x)bulkDrop(+x.dataset.bx);
+  else if(g&&+g.dataset.bgo!==bulk.cur)bulkLoad(+g.dataset.bgo);
+});
+el("b_saveall").addEventListener("click",bulkSaveAll);
+el("b_close").addEventListener("click",()=>{if(bulkClose())switchTab("dash");});
+el("r_billno").addEventListener("input",()=>{if(bulk){const it=bulk.items[bulk.cur];it.ownNo=true;it.tried="";}});
+/* any edit to the form can move the total shown on the tab */
+["input","change","click"].forEach(ev=>el("tab-renew").addEventListener(ev,e=>{
+  if(bulk&&!bulk.busy&&!e.target.closest("#b_bar"))setTimeout(()=>{if(bulk&&!bulk.busy)bulkSync();},0);}));
+window.addEventListener("beforeunload",e=>{if(bulk&&bulk.items.some(it=>!it.saved)){e.preventDefault();e.returnValue="";}});
 
 /* ===================== USAGE CHECK ===================== */
 async function runUsageCheck(force){
@@ -2192,14 +2455,14 @@ function renewPayload(){
   const lines=readLines("r_nextlines");
   return {meta,lines,t:computeTotals(lines,meta.discPct,meta.gstPct,renewAdj())};
 }
-el("r_save").addEventListener("click",async()=>{try{if(!renewCtx)return;const{meta,lines,t}=renewPayload();await validateAndSave(meta,lines,t,"r_status2");}catch(e){setStatus("r_status2","Error: "+e.message,"err");}});
+el("r_save").addEventListener("click",async()=>{if(bulk){bulkSaveOne();return;}try{if(!renewCtx)return;const{meta,lines,t}=renewPayload();await validateAndSave(meta,lines,t,"r_status2");}catch(e){setStatus("r_status2","Error: "+e.message,"err");}});
 el("r_quote").addEventListener("click",async()=>{try{
   if(!renewCtx)return;
   const{meta,lines,t}=renewPayload();meta.quote=true;
   setStatus("r_status2","Building quote…","info");
   buildInvoice(meta,lines,t);await sendWhatsApp(meta,t,"r_status2");   // quote only — nothing written to the Bills sheet
 }catch(e){setStatus("r_status2","Error: "+e.message,"err");}});
-el("r_wa").addEventListener("click",async()=>{try{if(!renewCtx)return;const{meta,lines,t}=renewPayload();if(!await validateAndSave(meta,lines,t,"r_status2"))return;buildInvoice(meta,lines,t);await sendWhatsApp(meta,t,"r_status2");}catch(e){setStatus("r_status2","Error: "+e.message,"err");}});
+el("r_wa").addEventListener("click",async()=>{if(bulk){bulkSend();return;}try{if(!renewCtx)return;const{meta,lines,t}=renewPayload();if(!await validateAndSave(meta,lines,t,"r_status2"))return;buildInvoice(meta,lines,t);await sendWhatsApp(meta,t,"r_status2");}catch(e){setStatus("r_status2","Error: "+e.message,"err");}});
 
 el("u_fetch").addEventListener("click",()=>runUsageCheck(false));
 el("u_reload").addEventListener("click",()=>runUsageCheck(true));
