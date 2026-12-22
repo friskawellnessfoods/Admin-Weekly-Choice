@@ -715,6 +715,32 @@
     .tabpanel.anim, .modal-content { animation: none; }
   }
 
+  /* ===== BILLS ===== */
+  #orderHold:not(:empty) ~ .nav-row, #orderHold:not(:empty) ~ .btn.submit { display: none; }
+  .bl-due { border-left: 4px solid #e0a52e; }
+  .bl-due.late { border-left-color: #d9534f; }
+  .bl-lab { font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .bl-amt { font-size: 34px; font-weight: 800; color: var(--navy); line-height: 1.15; margin: 2px 0 4px; }
+  .bl-sub { font-size: 13px; color: var(--muted); line-height: 1.55; }
+  .bl-by { font-weight: 700; color: #8a6112; }
+  .late .bl-by { color: #b3261e; }
+  a.btn { display: block; text-align: center; text-decoration: none; }
+  .bl-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 20px; margin-top: 14px; font-size: 13px; }
+  .bl-links button, .bl-links a { background: none; border: none; padding: 6px 2px; font: inherit; font-weight: 600; color: #0b7a5a; text-decoration: underline; cursor: pointer; }
+  .bl-part { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f0f2f7; font-size: 14px; font-weight: 600; }
+  .bl-pay { background: var(--accent); color: #fff; border-radius: 10px; padding: 8px 18px; font-size: 13px; font-weight: 700; text-decoration: none; }
+  .bl-tag { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 3px 8px; background: var(--accent-soft); color: #0b7a5a; }
+  .bl-tag.due { background: #fdf1dc; color: #8a6112; }
+  .bl-det { margin-top: 12px; }
+  .bl-det summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .bl-row { border-bottom: 1px solid #f0f2f7; }
+  .bl-row:last-child { border-bottom: none; }
+  .bl-row > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; }
+  .bl-row > summary::-webkit-details-marker { display: none; }
+  .bl-row b { font-size: 14px; color: var(--navy); }
+  .bl-row .bl-r { text-align: right; flex: none; }
+  .bl-daynote { background: #fff6e6; border: 1px solid #f0d9a6; color: #8a6112; border-radius: 12px; padding: 10px 13px; font-size: 13px; line-height: 1.5; margin: 10px 0; }
+
   /* ===== BILLING HOLD ===== */
   .hold-wrap { padding: 0 14px 18px; }
   .hold-card {
@@ -833,6 +859,7 @@
         <h3>What would you like to do?</h3>
         <p>Pick an option below.</p>
       </div>
+      <div id="homeBill"></div>
       <div id="homeStatus"></div>
       <div class="home-grid" id="homeGrid"></div>
     </div>
@@ -852,10 +879,12 @@
     </div>
   </div>
 
-  <!-- ---- TAB: CHECK USAGE ---- -->
+  <!-- ---- TAB: BILLING & USAGE ---- -->
   <div id="tab-usage" class="tabpanel" style="display:none;">
     <div class="content wrapper">
+      <div id="billDue"></div>
       <div id="usageBody"></div>
+      <div id="billPast"></div>
     </div>
   </div>
 
@@ -1434,6 +1463,13 @@ function applyBillingHold(){
   const hold = $id('orderHold');
   if (!body || !hold) return;
 
+  if (!holdActive() && payLockedAll()) {
+    body.style.display = 'none';
+    hold.style.display = 'block';
+    hold.innerHTML = payLockCard();
+    return;
+  }
+
   if (!holdActive()) {
     body.style.display = '';
     hold.style.display = 'none';
@@ -1468,7 +1504,7 @@ const NAV_ITEMS = [
   { id: 'menu',  label: 'Menu at Glance',   icon: '📋', desc: "See what's cooking each day" },
   { id: 'past',  label: 'Past Selections',  icon: '🗂️', desc: 'Review your earlier orders' },
   { id: 'status',   label: 'Order Status', icon: '🚚', desc: "Track today's delivery" },
-  { id: 'usage',    label: 'Check Usage',   icon: '📊', desc: 'Days left in your plan' },
+  { id: 'usage',    label: 'Billing & Usage', icon: '📊', desc: 'Pay bills, see days left' },
   { id: 'feedback', label: 'Feedback',     icon: '💬', desc: 'Tell us how we did' }
 ];
 
@@ -1495,6 +1531,7 @@ function showApp(name, type){
 
   // get the slow call moving before they pick a tab
   try { primeClientStatus(); } catch (e) {}
+  loadBilling();
 }
 
 /* builds both the home cards and the top tab bar from NAV_ITEMS */
@@ -1503,14 +1540,14 @@ function renderNav(){
   const grid = $id('homeGrid');
   if (grid) {
     grid.innerHTML = NAV_ITEMS.map(it => {
-      const held = (it.id === 'order') && holdActive();
+      const held = (it.id === 'order') && (holdActive() || payLockedAll());
       const cls = 'home-card' + (it.soon ? ' soon' : '') + (held ? ' held' : '');
       const click = it.soon ? '' : ' onclick="navTo(\'' + it.id + '\')"';
       return '' +
         '<button class="' + cls + '" type="button"' + click + '>' +
           '<span class="hc-icon">' + it.icon + '</span>' +
           '<span class="hc-title">' + esc(it.label) + '</span>' +
-          '<span class="hc-desc">' + esc(held ? 'Paused \u2014 account not settled' : (it.desc || '')) + '</span>' +
+          '<span class="hc-desc">' + esc(held ? (holdActive() ? 'Paused \u2014 account not settled' : 'Opens once your bill is paid') : (it.desc || '')) + '</span>' +
           (held ? '<span class="hc-held">On hold</span>' : '') +
           (it.soon ? '<span class="hc-soon">Coming soon</span>' : '') +
         '</button>';
@@ -1540,7 +1577,7 @@ function renderNav(){
 let CURRENT_TAB = 'home';
 
 const DISMISSIBLE_MODALS =
-  ['summaryModal', 'upgradeModal', 'forgotModal', 'inactiveModal', 'permModal'];
+  ['summaryModal', 'upgradeModal', 'forgotModal', 'inactiveModal', 'permModal', 'payModal'];
 
 function anyModalOpen(){
   return DISMISSIBLE_MODALS.some(id => {
@@ -1554,6 +1591,7 @@ function closeDismissibleModals(){
     const m = $id(id);
     if (m) m.style.display = 'none';
   });
+  payAnswer(false);          // back button on the pay popup = not now
 }
 
 /* every user-initiated navigation goes through here */
@@ -1607,6 +1645,8 @@ function renderHomeStatus(){
 
   const host = $id('homeStatus');
   if (!host) return;
+
+  renderHomeBill();
 
   if (holdActive()) {
     host.innerHTML =
@@ -1717,7 +1757,7 @@ function showTab(name){
 
   if (name === 'status') loadClientStatus();
 
-  if (name === 'usage') loadClientUsage();
+  if (name === 'usage') { renderBills(); loadClientUsage(); }
 
   if (name === 'past') {
     // always reload — the client may have just submitted
@@ -1829,7 +1869,261 @@ async function loadClientUsage(){
       note +
     '</div>' +
     '<div class="box">' + rows + '</div>' +
-    '<button class="btn secondary" onclick="loadClientUsage()">Refresh</button>';
+    '';
+}
+
+/* ========= BILLS =========
+   Loaded in the background after sign-in so opening the app stays fast.
+   PAY.lockAfter is the last delivery date still open while a bill is unpaid;
+   later days cannot be submitted. code.gs applies the same rule again on
+   submit. With the lock switched off (PAY.lockOn false) this only reminds. */
+const PAY_UPI = 'friskawellnessllp@idfcbank';
+let PAY = null;               // { lockOn, lockAfter, bills }
+let PAY_WAIT = null;          // the request in flight
+let PAY_ERROR = '';
+let PAY_POPPED = false;       // the reminder shows once per visit
+let PAY_OPENED = false;       // a pay link was tapped: re-check when they come back
+let PAY_RESOLVE = null;       // waiting answer from the submit popup
+let RESTORED_SIG = {};        // date -> what is already ordered for it
+let NOT_SENT = {};            // date -> true, picked but held back by the lock
+
+function rupee(n){ return '\u20b9' + (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
+function payUrl(u){ return /^https:\/\/[^\s"'<>]+$/.test(String(u || '')) ? u : ''; }
+function dueBills(){ return PAY ? PAY.bills.filter(b => b.status === 'due') : []; }
+function lockingBills(){ return dueBills().filter(b => b.locks); }
+
+function payLocked(date){
+  return !ADMIN_MODE && !!(PAY && PAY.lockOn && PAY.lockAfter && date > PAY.lockAfter);
+}
+function payLockedAll(){
+  return VISIBLE_DATES.length > 0 && VISIBLE_DATES.every(payLocked);
+}
+function dayNames(dates){
+  return dates.map(d => ymdLocal(d).toLocaleDateString('en-US', { weekday: 'long' })).join(', ');
+}
+
+/* the next thing to pay on a bill: the bill itself, or its first unpaid part */
+function payTarget(b){
+  if (b.splits && b.splits.length) {
+    const s = b.splits.find(x => !x.paid && payUrl(x.url));
+    return s ? { url: payUrl(s.url), amount: s.amount } : { url: '', amount: b.dueAmount };
+  }
+  return { url: payUrl(b.payLink), amount: b.dueAmount };
+}
+
+function loadBilling(fresh){
+  if (ADMIN_MODE) return Promise.resolve();
+  if (PAY_WAIT && !fresh) return PAY_WAIT;
+  const a = readAuth();
+  if (!a || !a.token) return Promise.resolve();
+
+  PAY_WAIT = apiPost('getMyBilling', { phone: a.phone, token: a.token, fresh: fresh ? '1' : '' })
+    .then(r => {
+      if (r && r.ok) { PAY = r; PAY_ERROR = ''; }
+      else PAY_ERROR = (r && r.message) || 'Could not load your bills right now.';
+    })
+    .catch(() => { PAY_ERROR = 'Could not load your bills right now.'; })
+    .then(() => { PAY_WAIT = null; payChanged(); });
+  return PAY_WAIT;
+}
+
+/* repaint everything that depends on the bills */
+function payChanged(){
+  renderNav();
+  const btn = $id('tabbtn-' + CURRENT_TAB);
+  if (btn) btn.classList.add('active');
+  if (CURRENT_TAB === 'home')  renderHomeStatus();
+  if (CURRENT_TAB === 'usage') renderBills();
+  if (CURRENT_TAB === 'order') {
+    applyBillingHold();
+    if (STATE[VISIBLE_DATES[currentIndex]]) renderCurrentDay();
+  }
+
+  // paid while a popup was waiting on it
+  if ($id('payModal').style.display === 'flex' && PAY && !lockingBills().length) {
+    $id('payModal').style.display = 'none';
+    payAnswer('paid');
+  }
+  payReminder();
+}
+
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState !== 'visible' || !PAY_OPENED) return;
+  PAY_OPENED = false;
+  loadBilling(true);
+});
+
+function payButton(url, amount, cls){
+  return '<a class="' + (cls || 'btn') + '" href="' + url + '" target="_blank" rel="noopener" ' +
+         'onclick="PAY_OPENED=true">Pay ' + (cls ? '' : rupee(amount)) + '</a>';
+}
+
+function payHelpLink(b){
+  const msg = 'Hi, this is ' + (($id('clientName') || {}).value || '') + '. I have already paid bill ' +
+              b.billNo + ' (' + rupee(b.dueAmount) + '). Please check.';
+  return 'https://wa.me/' + SUPPORT_WA + '?text=' + encodeURIComponent(msg);
+}
+
+function payByLine(b){
+  const late = b.graceEnd < todayStr();
+  return '<span class="bl-by">' + (late ? 'Was due by ' : 'Please pay by ') + esc(prettyDate(b.graceEnd)) + '</span>';
+}
+
+function billPeriod(b){
+  return b.start && b.end ? prettyDate(b.start) + ' \u2192 ' + prettyDate(b.end) : prettyDate(b.date);
+}
+
+function billBreakup(b){
+  const kv = (k, v) => '<div class="us-kv"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>';
+  let h = kv('Plan', esc(b.plan || '\u2014')) + kv('Bill date', esc(prettyDate(b.date)));
+  (b.lines || []).forEach(l => { h += kv(l.label + ' \u00d7 ' + l.qty, rupee(l.qty * l.rate)); });
+  if (b.discount)   h += kv('Discount (' + b.discount + '%)', '\u2212' + rupee(b.food * b.discount / 100));
+  if (b.gst)        h += kv('GST', rupee(b.gst));
+  if (b.adjustment) h += kv(b.adjustment < 0 ? 'Credit from last cycle' : 'Balance from last cycle',
+                            (b.adjustment < 0 ? '\u2212' : '') + rupee(Math.abs(b.adjustment)));
+  return h + kv('Total', rupee(b.grand));
+}
+
+function dueCard(b){
+  const t = payTarget(b);
+  let pay = '';
+  if (b.splits && b.splits.length) {
+    pay = b.splits.map(s => '<div class="bl-part"><span>Part ' + s.n + ' \u00b7 ' + rupee(s.amount) + '</span>' +
+      (s.paid ? '<span class="bl-tag">Paid</span>'
+        : payUrl(s.url) ? payButton(payUrl(s.url), s.amount, 'bl-pay')
+        : '<span class="bl-tag due">Pay by UPI / QR</span>') + '</div>').join('');
+  } else if (t.url) pay = payButton(t.url, t.amount);
+  if (!t.url) pay += '<div class="us-note ok">Pay by UPI to <b>' + PAY_UPI + '</b>, then message us so we can mark it paid.</div>';
+
+  return '<div class="box bl-due' + (b.graceEnd < todayStr() ? ' late' : '') + '">' +
+    '<div class="bl-lab">Amount due</div>' +
+    '<div class="bl-amt">' + rupee(b.dueAmount) + '</div>' +
+    '<div class="bl-sub">Bill ' + esc(b.billNo) + ' \u00b7 ' + esc(billPeriod(b)) + '<br>' + payByLine(b) + '</div>' +
+    pay +
+    '<div class="bl-links"><button type="button" onclick="payRecheck(this)">I have paid, check again</button>' +
+      '<a href="' + payHelpLink(b) + '" target="_blank" rel="noopener">Already paid? Message us</a></div>' +
+    '<details class="bl-det"><summary>View details</summary>' + billBreakup(b) + '</details>' +
+  '</div>';
+}
+
+function renderBills(){
+  const top = $id('billDue'), past = $id('billPast');
+  if (!top || !past) return;
+  past.innerHTML = '';
+
+  if (ADMIN_MODE) { top.innerHTML = '<div class="box st-pending">Bills show only in the client\u2019s own login. Use Friska Billing to see them.</div>'; return; }
+  if (!PAY) {
+    top.innerHTML = '<div class="box st-pending">' + esc(PAY_WAIT ? 'Loading your bills\u2026' : (PAY_ERROR || 'Could not load your bills right now.')) + '</div>';
+    return;
+  }
+
+  const due = dueBills();
+  top.innerHTML = due.length ? due.map(dueCard).join('')
+    : (PAY.bills.length ? '<div class="us-note ok" style="margin:0 0 14px;">\u2705 No payment due. Thank you!</div>' : '');
+
+  const old = PAY.bills.filter(b => b.status !== 'due');
+  if (old.length) past.innerHTML = '<div class="box"><div class="bl-lab">Past bills</div>' + old.map(b =>
+    '<details class="bl-row"><summary><span><b>Bill ' + esc(b.billNo) + '</b><br><span class="bl-sub">' + esc(billPeriod(b)) + '</span></span>' +
+    '<span class="bl-r"><b>' + rupee(b.grand) + '</b>' + (b.status === 'paid' ? '<br><span class="bl-tag">Paid</span>' : '') + '</span></summary>' +
+    billBreakup(b) + '</details>').join('') + '</div>';
+}
+
+async function payRecheck(btn){
+  btn.disabled = true; btn.textContent = 'Checking\u2026';
+  const before = dueBills().length;
+  await loadBilling(true);
+  btn.disabled = false; btn.textContent = 'I have paid, check again';
+  if (dueBills().length >= before)
+    alert(PAY_ERROR || 'We have not received this payment yet. It can take a minute. If money has left your account, please message us.');
+}
+
+function renderHomeBill(){
+  const host = $id('homeBill');
+  if (!host) return;
+  const due = ADMIN_MODE ? [] : dueBills();
+  if (!due.length) { host.innerHTML = ''; return; }
+  const total = due.reduce((s, b) => s + b.dueAmount, 0);
+  const first = due.slice().sort((a, b) => a.graceEnd < b.graceEnd ? -1 : 1)[0];
+  host.innerHTML =
+    '<div class="home-status none" style="cursor:pointer;" onclick="navTo(\'usage\')">' +
+      '<div class="hs-ic">\u{1F9FE}</div>' +
+      '<div><div class="hs-t">' + rupee(total) + ' due</div>' +
+      '<div class="hs-s">' + payByLine(first) + ' \u00b7 tap to view and pay</div></div>' +
+    '</div>';
+}
+
+/* shown on the Order tab once every open day is past the grace period */
+function payLockCard(){
+  const b = lockingBills()[0];
+  const t = b ? payTarget(b) : { url: '' };
+  return '<div class="hold-card">' +
+      '<div class="h-ic">\u{1F9FE}</div>' +
+      '<h4>Pay your bill to choose meals</h4>' +
+      '<p>' + (b ? 'Bill ' + esc(b.billNo) + ' of <b>' + rupee(b.dueAmount) + '</b> is pending. ' : '') +
+        'Meal selection opens as soon as it is paid.</p>' +
+      '<p>Meals you have already ordered will still be delivered.</p>' +
+      '<div class="h-act">' + (t.url ? payButton(t.url, t.amount) : '') +
+        '<button class="btn secondary" onclick="navTo(\'usage\')">View bill</button></div>' +
+    '</div>';
+}
+
+function payDayNote(date){
+  return payLocked(date)
+    ? '<div class="bl-daynote">Your bill is pending. You can choose meals here, but this day is submitted only after payment.</div>'
+    : '';
+}
+
+/* the reminder after sign-in: once per visit, never over another popup */
+function payReminder(){
+  if (PAY_POPPED || ADMIN_MODE || holdActive() || anyModalOpen()) return;
+  if ($id('defaultsModal').style.display === 'flex') return;
+  if (!lockingBills().length || CURRENT_TAB === 'usage') return;
+  PAY_POPPED = true;
+  openPayModal(null, 0);
+}
+
+/* days = picked days that need payment (from Submit), or null for the reminder */
+function openPayModal(days, openCount){
+  const bills = lockingBills(), b = bills[0], t = payTarget(b), all = payLockedAll();
+  const total = bills.reduce((s, x) => s + x.dueAmount, 0);
+
+  $id('payTitle').textContent = days ? 'Your bill is pending' : (all ? 'Please pay to continue' : 'Your next bill is ready');
+  $id('payAmt').textContent = rupee(total);
+  $id('payText').innerHTML =
+    (days ? '<b>' + esc(dayNames(days)) + '</b> can be ordered only after payment.' +
+            (openCount ? ' Your other ' + (openCount === 1 ? 'day' : openCount + ' days') + ' can go now.' : '')
+          : (bills.length > 1 ? bills.length + ' bills are pending. ' : 'Bill ' + esc(b.billNo) + ' \u00b7 ' + esc(billPeriod(b)) + '<br>') +
+            (all ? 'Meal selection opens as soon as it is paid.' : payByLine(b)));
+
+  $id('payActs').innerHTML =
+    (bills.length === 1 && t.url ? payButton(t.url, t.amount)
+      : '<button class="btn" onclick="payModalView()">View and pay</button>') +
+    (days && openCount ? '<button class="btn secondary" onclick="payModalClose(\'open\')">Submit only the open ' + (openCount === 1 ? 'day' : 'days') + '</button>' : '') +
+    (all && !days ? '<button class="btn secondary" onclick="payModalView()">View bill</button>'
+                  : '<button class="btn secondary" onclick="payModalClose(false)">Not now</button>');
+  $id('payModal').style.display = 'flex';
+}
+function payAnswer(v){ if (PAY_RESOLVE) { const f = PAY_RESOLVE; PAY_RESOLVE = null; f(v); } }
+function payModalClose(v){ $id('payModal').style.display = 'none'; payAnswer(v); }
+function payModalView(){ payModalClose(false); navTo('usage'); }
+function askPayForDays(days, openCount){
+  return new Promise(res => { PAY_RESOLVE = res; openPayModal(days, openCount); });
+}
+
+/* what is picked for a day, to tell "already ordered" from "newly picked" */
+function daySig(date){
+  const s = STATE[date];
+  if (!s) return '';
+  if (s.cancel) return 'cancel';
+  const out = [String(s.remark || '')];
+  Object.keys(s.sections).forEach(k => {
+    const sec = s.sections[k];
+    ['items', 'altItems'].forEach(store => Object.keys(sec[store] || {}).forEach(l => {
+      const q = sec[store][l].qty;
+      if (q > 0) out.push([k, store, l, q, sec.slot, sec.location].join('|'));
+    }));
+  });
+  return out.join('~');
 }
 
 /* ========= ORDER STATUS ========= */
@@ -2638,6 +2932,7 @@ function renderCurrentDay(){
         Cancel This Day
       </label>
     </div>
+      ${payDayNote(date)}
 
       ${currentIndex === 0 ? renderDefaultsSection() : ''}
       ${renderBlock(date,'breakfast','Breakfast')}
@@ -2993,6 +3288,7 @@ async function saveCurrentDay(btn) {
   const params = new URLSearchParams();
   params.append("action", "submitOrder");
   params.append("payload", JSON.stringify(payload));
+  if (ADMIN_MODE) params.append("admin", "1");
 
   try {
 
@@ -3069,7 +3365,7 @@ async function saveCurrentDay(btn) {
   }
 
   const open = CUTOFF_ENABLED ? earliestOpenDate() : '';
-  const allDays = [];
+  let allDays = [];
 
   VISIBLE_DATES.forEach(date => {
     if (CUTOFF_ENABLED && date < open) return;   // belt and braces
@@ -3086,6 +3382,31 @@ async function saveCurrentDay(btn) {
   if (!allDays.length) {
     unlock();
     return alert("No selections made.");
+  }
+
+  /* ---- PENDING BILL: days past the grace period wait for payment ----
+     Cancelling is always allowed, and a day already ordered and left as it
+     was is simply not sent again. */
+  NOT_SENT = {};
+  if (!ADMIN_MODE) {
+    if (PAY_WAIT) await Promise.race([PAY_WAIT, new Promise(r => setTimeout(r, 5000))]);
+
+    const locked  = allDays.filter(d => !d.cancel && payLocked(d.date));
+    const changed = locked.filter(d => daySig(d.date) !== RESTORED_SIG[d.date]).map(d => d.date);
+    const openDays = allDays.filter(d => locked.indexOf(d) < 0);
+
+    if (changed.length) {
+      const ans = await askPayForDays(changed, openDays.length);
+      if (!ans) { unlock(); return; }
+      if (ans !== 'paid') { allDays = openDays; changed.forEach(d => { NOT_SENT[d] = true; }); }
+    } else if (locked.length) {
+      allDays = openDays;
+    }
+
+    if (!allDays.length) {
+      unlock();
+      return alert('These days are already ordered. There is nothing new to submit.');
+    }
   }
 
   // timestamp in real IST
@@ -3110,11 +3431,24 @@ async function saveCurrentDay(btn) {
   params.append("action", "submitOrder");
   params.append("payload", JSON.stringify(payload));
 
+  if (ADMIN_MODE) params.append("admin", "1");
+
   try {
-    await fetch(API_URL, {
+    const res = await fetch(API_URL, {
       method: "POST",
       body: params
     });
+    let out = null;
+    try { out = await res.json(); } catch (e) {}
+
+    // the server found an unpaid bill this page did not know about yet
+    if (out && out.payLocked) {
+      unlock();
+      loadBilling(true);
+      return alert('Nothing was submitted. Your bill is pending and these days open after payment. Please see Billing & Usage.');
+    }
+    ((out && out.lockedDates) || []).forEach(d => { NOT_SENT[d] = true; });
+    allDays.forEach(d => { if (!NOT_SENT[d.date]) RESTORED_SIG[d.date] = daySig(d.date); });
 
     generateSummary();
 
@@ -3231,7 +3565,7 @@ function generateSummary() {
   VISIBLE_DATES.forEach(date => {
 
     const dayState = STATE[date];
-    if (!dayState) return;
+    if (!dayState || NOT_SENT[date]) return;
 
     const hasSelection =
       dayState.cancel ||
@@ -3281,6 +3615,11 @@ function generateSummary() {
 
     html += `</div>`;
   });
+
+  const waiting = VISIBLE_DATES.filter(d => NOT_SENT[d]);
+  if (waiting.length)
+    html += '<div class="bl-daynote"><b>Not submitted:</b> ' + esc(dayNames(waiting)) +
+            '. Pay your bill, then press Submit again.</div>';
 
   document.getElementById("summaryContent").innerHTML = html;
   document.getElementById("summaryModal").style.display = "flex";
@@ -3745,6 +4084,7 @@ async function finishLogin(){
   initState();
   await restorePastSelections(document.getElementById('phone').value.trim());
   renderCurrentDay();
+  payReminder();          // held back while the location popup was open
 }
 
 function openDefaultsPopup(){
@@ -3933,6 +4273,7 @@ async function restorePastSelections(phone){
     const data = await res.json();
     if (data && data.success && data.rows && data.rows.length) {
       applyRestoredOrders(data.rows);
+      data.rows.forEach(r => { RESTORED_SIG[r.date] = daySig(r.date); });
     }
   } catch (err) {
     console.warn("restore failed", err);   // blank form is a valid fallback
@@ -4119,6 +4460,15 @@ function restoreSimple(sec, drows, col, matchFn){
     <div class="modal-icon">🍽️</div>
     <p>Lunch, Dinner & Snack dishes are not available in your morning slot.<br><br>Please contact our team to subscribe for them.</p>
     <button class="btn" onclick="closeUpgradeModal()">OK</button>
+  </div>
+</div>
+<div id="payModal" class="modal">
+  <div class="modal-content" style="text-align:center; padding:28px 24px 22px; max-width:380px;">
+    <div style="font-size:34px; margin-bottom:8px;">🧾</div>
+    <h3 id="payTitle" style="margin:0 0 4px;"></h3>
+    <div class="bl-amt" id="payAmt"></div>
+    <p id="payText" style="font-size:14px; color:#445; line-height:1.6; margin:0 0 16px;"></p>
+    <div id="payActs"></div>
   </div>
 </div>
 <div id="forgotModal" class="modal">
