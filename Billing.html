@@ -430,6 +430,8 @@
   <!-- DASHBOARD -->
   <section id="tab-dash" class="hidden">
     <div class="card"><h2 class="sec">Follow-ups — expiring &amp; expired</h2><div id="d_followups"><div class="subtle">Loading…</div></div></div>
+    <div class="card hidden" id="d_lateCard"><h2 class="sec">Unpaid — meals past grace</h2><div id="d_late"></div>
+      <div class="subtle">These meals were ordered before the grace period ended and will still be delivered.</div></div>
     <div class="card">
       <h2 class="sec" style="cursor:pointer;user-select:none" id="d_allHead">▾ All bills</h2>
       <div id="d_allBody"><div class="row" style="margin-bottom:12px">
@@ -552,6 +554,8 @@
 /* Unbilled list only looks at months from here on — auto-billing started Aug 2026,
    anything earlier was billed by hand and would just be noise. Format: "YYYY-MM". */
 const UNBILLED_FROM="2026-08";
+/* Same two values as PAY_FROM / PAY_GRACE_DAYS in code.gs - change both together. */
+const PAY_FROM="2026-12-23",PAY_GRACE_DAYS=2;
 const BIZ={name:"Friska Wellness",tagline:"Healthy Meals",address:"Moti Nagar, Hyderabad, Telangana 500018",gst:"38AAKFF6850B1ZI",fssai:"23624030000435",upi:"friskawellnessllp@idfcbank",acHolder:"FRISKA WELLNESS LLP",acNumber:"50200087206209",ifsc:"HDFC0005486",branch:"LIBERTY CROSS ROADS",acType:"CURRENT",logo:"logo.png"};
 const ADMIN_PRICES_URL="https://script.google.com/macros/s/AKfycbz82SA1y26hBJ_cd5kFBE3vD73djtTMVh4G_dCs43JKdSlVXzLWDR4DPMbUtHyTIa0/exec";
 const BILLS_API_URL="https://script.google.com/macros/s/AKfycbwI8_v36JJrkAXVhfGIAirSC3IUHbe6l-3WLeeTETg1SGRUcn4M_dPjN9azSCbgTBD1/exec";
@@ -1791,6 +1795,7 @@ async function loadDashboard(force){
     ]);
     const inactiveSet=new Set((st||[]).filter(c=>c.status==="inactive").map(c=>normName(c.name)));
     renderDashboard(orders||[],inactiveSet);
+    renderLate(orders||[]);
     try{renderUnbilled(hold);}catch(e){el("d_unbilled").innerHTML='<div class="subtle">Unbilled list failed to load.</div>';}
     setStatus("d_status",`${Math.max(0,bills.length-1)} bills · loaded in ${((Date.now()-t0)/1000).toFixed(1)}s`,"ok");
   }catch(err){setStatus("d_status","Error: "+err.message,"err");el("d_followups").innerHTML="";}
@@ -1835,7 +1840,7 @@ function dashRows(){
   if(!billsCache||billsCache.length<2)return [];
   const idx=billHeaderIndex(billsCache);const out=[];
   for(let i=1;i<billsCache.length;i++){const r=billsCache[i];const g=k=>{const j=idx[k];return (j===undefined||j>=r.length)?"":r[j];};
-    out.push({billNo:g("BillNo"),client:g("Client"),phone:g("Phone"),plan:g("Plan"),start:toDt(g("Start")),end:toDt(g("End")),grand:g("GrandTotal"),paid:String(g("PaidStatus")||"Unpaid"),url:String(g("BillUrl")||"").trim(),url2:String(g("PayLink")||"").trim(),splits:parseSplits(g("SplitsJSON"))});}
+    out.push({billNo:g("BillNo"),client:g("Client"),phone:g("Phone"),plan:g("Plan"),start:toDt(g("Start")),end:toDt(g("End")),date:toDt(g("Date")),web:String(g("Source")||"").trim()==="Web",grand:g("GrandTotal"),paid:String(g("PaidStatus")||"Unpaid"),url:String(g("BillUrl")||"").trim(),url2:String(g("PayLink")||"").trim(),splits:parseSplits(g("SplitsJSON"))});}
   return out;
 }
 /* Parts of a split bill, read back from the sheet for the dashboard. */
@@ -1901,6 +1906,28 @@ function renderDashboard(orders,inactiveSet){
     el("d_followups").querySelectorAll("button[data-followdis]").forEach(b=>{b.onclick=()=>{const o=followDismissed();o[b.dataset.followdis]=parseInt(b.dataset.ac)||0;followDismissSave(o);renderDashboard(orders,inactiveSet);};});
   }
   applyDashFilter();
+}
+/* Clients whose bill is unpaid but who have meals booked after its grace period.
+   The client centre stops new ones; these were in before that. */
+function payGraceEnd(r){
+  let d=addDays(r.date,1);if(r.start&&r.start>d)d=r.start;
+  for(let n=0;;d=addDays(d,1))if(!isSunday(d)&&++n>=PAY_GRACE_DAYS)return d;
+}
+function renderLate(orders){
+  const from=toDt(PAY_FROM),out=[];
+  dashRows().forEach(r=>{
+    if(r.paid.toLowerCase()==="paid"||r.web||!r.date||r.date<from||!((parseFloat(r.grand)||0)>0))return;
+    if((r.splits||[]).some(s=>s.paid))return;                 // part 1 paid keeps ordering open
+    const end=payGraceEnd(r),days=new Set();
+    ordersFor(orders,r.client).forEach(o=>{
+      const d=toDt(o[COL.date]);if(!d||d<=end)return;
+      if([7,8,9,10,11,12].some(i=>{const v=String(o[i]==null?"":o[i]).trim();return v&&v!=="N/A";}))days.add(keyOf(d));
+    });
+    if(days.size)out.push({r,end,days:Array.from(days).sort()});
+  });
+  el("d_lateCard").classList.toggle("hidden",!out.length);
+  el("d_late").innerHTML=!out.length?"":`<div style="overflow-x:auto"><table class="dtable"><thead><tr><th>Client</th><th>Phone</th><th>Bill</th><th>Total</th><th>Grace ended</th><th>Meals after</th></tr></thead><tbody>`+
+    out.map(x=>`<tr><td><b>${x.r.client}</b></td><td>${phoneCell(x.r.phone)}</td><td>${x.r.billNo}</td><td>₹${money(x.r.grand)}</td><td>${dtstr(x.end)}</td><td>${x.days.length} day${x.days.length===1?"":"s"}, from ${dtstr(dtFromKey(x.days[0]))}</td></tr>`).join("")+`</tbody></table></div>`;
 }
 function monthKey_(d){return d?(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")):"0000-00";}
 function monthLabel_(k){if(k==="0000-00")return "No start date";const p=k.split("-");return ["January","February","March","April","May","June","July","August","September","October","November","December"][(+p[1])-1]+" "+p[0];}
