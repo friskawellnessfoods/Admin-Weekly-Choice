@@ -1906,6 +1906,7 @@ let NOT_SENT = {};            // date -> true, picked but held back by the lock
 function rupee(n){ return '\u20b9' + (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
 function payUrl(u){ return /^https:\/\/[^\s"'<>]+$/.test(String(u || '')) ? u : ''; }
 function dueBills(){ return PAY ? PAY.bills.filter(b => b.status === 'due') : []; }
+function remindBills(){ return dueBills().filter(b => b.remind); }
 function lockingBills(){ return dueBills().filter(b => b.locks); }
 
 function payLocked(date){
@@ -1956,9 +1957,11 @@ function payChanged(){
   }
 
   // paid while a popup was waiting on it
-  if ($id('payModal').style.display === 'flex' && PAY && !lockingBills().length) {
-    $id('payModal').style.display = 'none';
-    payAnswer('paid');
+  if ($id('payModal').style.display === 'flex' && PAY) {
+    if (!(PAY_RESOLVE ? lockingBills() : remindBills()).length) {
+      $id('payModal').style.display = 'none';
+      payAnswer('paid');
+    } else if (!PAY_RESOLVE) openPayModal(null, 0);      // one of several paid: refresh the list
   }
   payReminder();
 }
@@ -2092,17 +2095,18 @@ function payDayNote(date){
 function payReminder(){
   if (PAY_POPPED || asAdmin() || holdActive() || anyModalOpen()) return;
   if ($id('defaultsModal').style.display === 'flex') return;
-  if (!lockingBills().length || CURRENT_TAB === 'usage') return;
+  if (!remindBills().length || CURRENT_TAB === 'usage') return;
   PAY_POPPED = true;
   openPayModal(null, 0);
 }
 
 /* days = picked days that need payment (from Submit), or null for the reminder */
 function openPayModal(days, openCount){
-  const bills = lockingBills(), b = bills[0], t = payTarget(b), all = payLockedAll();
+  const all = payLockedAll();
+  const bills = (days || all) ? lockingBills() : remindBills(), b = bills[0], t = payTarget(b);
   const total = bills.reduce((s, x) => s + x.dueAmount, 0);
 
-  $id('payTitle').textContent = days ? 'Your bill is pending' : (all ? 'Please pay to continue' : 'Your next bill is ready');
+  $id('payTitle').textContent = days ? 'Your bill is pending' : (all ? 'Please pay to continue' : 'Your payment is pending');
   $id('payAmt').textContent = rupee(total);
   $id('payText').innerHTML =
     (days ? '<b>' + esc(dayNames(days)) + '</b> can be ordered only after payment.' +
@@ -2111,7 +2115,10 @@ function openPayModal(days, openCount){
             (all ? 'Meal selection opens as soon as it is paid.' : payByLine(b)));
 
   $id('payActs').innerHTML =
-    (bills.length === 1 && t.url ? payButton(t.url, t.amount)
+    (bills.length > 1 ? bills.map(x => { const y = payTarget(x);
+        return '<div class="bl-part"><span>Bill ' + esc(x.billNo) + ' \u00b7 ' + rupee(y.amount) + '</span>' +
+          (y.url ? payButton(y.url, y.amount, 'bl-pay') : '<span class="bl-tag due">Pay by UPI</span>') + '</div>'; }).join('')
+      : t.url ? payButton(t.url, t.amount)
       : '<button class="btn" onclick="payModalView()">View and pay</button>') +
     (days && openCount ? '<button class="btn secondary" onclick="payModalClose(\'open\')">Submit only the open ' + (openCount === 1 ? 'day' : 'days') + '</button>' : '') +
     (all && !days ? '<button class="btn secondary" onclick="payModalView()">View bill</button>'
