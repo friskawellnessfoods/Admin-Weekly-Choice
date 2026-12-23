@@ -1897,7 +1897,11 @@ const PAY_UPI = 'friskawellnessllp@idfcbank';
 let PAY = null;               // { lockOn, lockAfter, bills }
 let PAY_WAIT = null;          // the request in flight
 let PAY_ERROR = '';
-let PAY_POPPED = false;       // the reminder shows once per visit
+let PAY_POPPED = false;       // the reminder shows once per opening, see below
+let PAY_AWAY = 0;             // when the app went to the background
+let PAY_RETRY = 0;            // timers for the retries below
+let PAY_WAITING = 0;
+const PAY_REOPEN_MS = 60000;  // away this long = opened again, so remind again
 let PAY_OPENED = false;       // a pay link was tapped: re-check when they come back
 let PAY_RESOLVE = null;       // waiting answer from the submit popup
 let RESTORED_SIG = {};        // date -> what is already ordered for it
@@ -1940,7 +1944,13 @@ function loadBilling(fresh){
       else PAY_ERROR = (r && r.message) || 'Could not load your bills right now.';
     })
     .catch(() => { PAY_ERROR = 'Could not load your bills right now.'; })
-    .then(() => { PAY_WAIT = null; payChanged(); });
+    .then(() => {
+      PAY_WAIT = null;
+      payChanged();
+      // a slow or dropped connection should not cost the reminder: one more try
+      if (PAY_ERROR && !PAY_RETRY) PAY_RETRY = setTimeout(() => loadBilling(), 5000);
+      else if (!PAY_ERROR) PAY_RETRY = 0;
+    });
   return PAY_WAIT;
 }
 
@@ -1966,10 +1976,21 @@ function payChanged(){
   payReminder();
 }
 
+/* Phones keep the app alive in the background, so opening it again resumes this
+   page instead of loading it. Treat that as a new opening: check the bills
+   behind the scenes and remind again if one is still unpaid. */
 document.addEventListener('visibilitychange', function(){
-  if (document.visibilityState !== 'visible' || !PAY_OPENED) return;
-  PAY_OPENED = false;
-  loadBilling(true);
+  if (document.visibilityState !== 'visible') { PAY_AWAY = Date.now(); return; }
+  if (PAY_OPENED) {                       // back from the payment page
+    PAY_OPENED = false;
+    loadBilling(true);
+    return;
+  }
+  if (!PAY_AWAY || Date.now() - PAY_AWAY < PAY_REOPEN_MS) return;
+  if ($id('appShell').style.display !== 'block') return;      // not signed in
+  PAY_POPPED = false;
+  PAY_RETRY = 0;
+  loadBilling();
 });
 
 function payButton(url, amount, cls){
@@ -2091,11 +2112,15 @@ function payDayNote(date){
     : '';
 }
 
-/* the reminder after sign-in: once per visit, never over another popup */
+/* the reminder: once every time the app is opened, never over another popup */
 function payReminder(){
-  if (PAY_POPPED || asAdmin() || holdActive() || anyModalOpen()) return;
-  if ($id('defaultsModal').style.display === 'flex') return;
+  if (PAY_POPPED || asAdmin() || holdActive()) return;
   if (!remindBills().length || CURRENT_TAB === 'usage') return;
+  if (anyModalOpen() || $id('defaultsModal').style.display === 'flex') {
+    clearTimeout(PAY_WAITING);            // wait for the other popup to close
+    PAY_WAITING = setTimeout(payReminder, 1500);
+    return;
+  }
   PAY_POPPED = true;
   openPayModal(null, 0);
 }
