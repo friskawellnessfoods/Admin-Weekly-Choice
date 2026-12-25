@@ -124,12 +124,6 @@
     <div id="dayOpts" style="display:none">
       <div class="sublbl">Date</div>
       <div class="row"><input type="date" id="dayDate" style="flex:1 1 160px"></div>
-      <div class="sublbl">Slots — tap to include</div>
-      <div class="chips" id="slotChips">
-        <button class="chip on" data-slot="Morning">Morning</button>
-        <button class="chip on" data-slot="Afternoon">Afternoon</button>
-        <button class="chip on" data-slot="Evening">Evening</button>
-      </div>
     </div>
 
     <div id="routeOpts" style="display:none">
@@ -139,6 +133,18 @@
       <div class="chips" id="routeChips">
         <span class="hint" style="margin:0">Press Load clients to see the routes saved for this date.</span>
       </div>
+    </div>
+
+    <!-- Shared by all three tabs, and deliberately the last thing above Load
+         clients: pick the slots, then load. All is the default on every tab,
+         which means no slot filter at all - so a client with no slot ticked
+         in the master list is still there, exactly as before. -->
+    <div class="sublbl">Slots — tap to narrow</div>
+    <div class="chips" id="slotChips">
+      <button class="chip on" data-slot="">All</button>
+      <button class="chip" data-slot="Morning">Morning</button>
+      <button class="chip" data-slot="Afternoon">Afternoon</button>
+      <button class="chip" data-slot="Evening">Evening</button>
     </div>
 
     <div class="row" style="margin-top:12px">
@@ -243,15 +249,37 @@
   document.querySelectorAll('#srcSeg button').forEach(b =>
     b.addEventListener('click', () => setSource(b.dataset.src)));
 
+  /* The slot chips. "All" is not a slot — it is the absence of a filter, so it
+     returns an empty list and visible() skips the test entirely. That keeps a
+     client with no slot ticked in the master list from quietly disappearing
+     from a tab that has always shown everyone. */
+  const allChip = () => document.querySelector('#slotChips .chip[data-slot=""]');
+
   function activeSlots(){
-    return Array.from(document.querySelectorAll('#slotChips .chip.on')).map(b => b.dataset.slot);
+    return Array.from(document.querySelectorAll('#slotChips .chip.on'))
+      .map(b => b.dataset.slot).filter(Boolean);
   }
+
+  function slotLabel(){
+    const s = activeSlots();
+    return s.length ? s.join(' + ') : 'all slots';
+  }
+
   document.querySelectorAll('#slotChips .chip').forEach(b => {
     b.addEventListener('click', () => {
-      b.classList.toggle('on');
-      if(!activeSlots().length) b.classList.add('on');    // never leave zero slots on
+      if(!b.dataset.slot){
+        // All: clears every named slot
+        document.querySelectorAll('#slotChips .chip').forEach(x =>
+          x.classList.toggle('on', x === b));
+      } else {
+        b.classList.toggle('on');
+        allChip().classList.remove('on');
+        if(!activeSlots().length) allChip().classList.add('on');   // never leave nothing on
+      }
       selected = new Set(visible().map(c => key(c.phone)));
       render();
+      if(clients.length) setStatus(visible().length + ' of ' + clients.length
+        + ' client' + (clients.length > 1 ? 's' : '') + ' — ' + slotLabel() + '.');
     });
   });
 
@@ -259,10 +287,16 @@
     const res = await fetch(API + '?action=getAllClients');
     const data = await res.json();
     if(!data.success || !data.clients) throw new Error(data.message || 'No client data returned');
+    /* slots here are the client's standing subscription from the master list
+       (the Morning / Afternoon / Evening ticks), not a given day's orders. An
+       older backend that doesn't send them leaves the array empty, and such a
+       client simply never matches a narrowed slot filter — All still shows
+       them, so nothing is lost until code.gs is redeployed. */
     return data.clients
       .map(c => ({ name: String(c.name || '').trim(),
                    phone: String(c.phone || '').trim(),
-                   active: c.active !== false, slots: [] }))
+                   active: c.active !== false,
+                   slots: Array.isArray(c.slots) ? c.slots.slice() : [] }))
       .filter(c => c.name && key(c.phone).length === 10);
   }
 
@@ -375,11 +409,16 @@
       selected = new Set(visible().map(c => key(c.phone)));
       loadSent();
       render();
+      const shown = visible().length, slotted = activeSlots().length;
       setStatus(
-        source === 'route' ? visible().length + ' on ' + activeRoutes().length
-                             + ' route' + (activeRoutes().length > 1 ? 's' : '') + ' for ' + date + '.'
-      : source === 'day'   ? clients.length + ' active on ' + date + '.'
-                           : clients.length + ' clients loaded.');
+        source === 'route' ? shown + ' on ' + activeRoutes().length
+                             + ' route' + (activeRoutes().length > 1 ? 's' : '') + ' for ' + date
+                             + (slotted ? ' — ' + slotLabel() : '') + '.'
+      : source === 'day'   ? shown + ' active on ' + date
+                             + (slotted ? ' — ' + slotLabel() : '') + '.'
+                           : shown + ' of ' + clients.length + ' client'
+                             + (clients.length > 1 ? 's' : '')
+                             + (slotted ? ' — ' + slotLabel() : ' loaded') + '.');
     }catch(e){ setStatus('Load error: ' + e.message); }
     el('load').disabled = false;
   });
@@ -392,9 +431,16 @@
     return clients.filter(c => {
       if(source === 'route'){
         if(!(c.routes || []).some(r => routes.indexOf(r) !== -1)) return false;
-      } else if(source === 'day'){
-        if(!c.slots.some(s => slots.indexOf(s) !== -1)) return false;
-      } else if(!inc && !c.active) return false;
+      } else if(source === 'all'){
+        if(!inc && !c.active) return false;
+      }
+      /* One slot test for all three tabs. Empty = All, so nobody is filtered.
+         Otherwise keep a client who has ANY of the ticked slots — a client on
+         afternoon and evening is kept when only Evening is ticked, which is
+         the whole point. What c.slots means differs per tab (the master
+         list's standing ticks on All, that day's actual orders on the other
+         two) and in each case it is the right thing to filter on. */
+      if(slots.length && !(c.slots || []).some(s => slots.indexOf(s) !== -1)) return false;
       return !q || c.name.toLowerCase().includes(q) || key(c.phone).includes(q.replace(/\D/g, ''));
     });
   }
