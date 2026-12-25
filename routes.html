@@ -1084,28 +1084,67 @@ function tour(pts){
   return { km, min, gaps, last: path[path.length-1], order: path.slice(1) };
 }
 
+/* The stops of a hand-ordered route, in the order they are drawn. This is the
+   same rule inDriveOrder lays the card out by — the manual keys first in their
+   own order, then any building added since on the end — so the figures at the
+   top and the list underneath can never be describing two different runs. */
+function fixedOrder(rows, keys){
+  const byPt = {};
+  rows.forEach(c => { const k = ptKey(c.coord); if (!byPt[k]) byPt[k] = c.coord; });
+  const out = [];
+  (keys || []).forEach(k => { if (byPt[k]){ out.push(byPt[k]); delete byPt[k]; } });
+  Object.keys(byPt).forEach(k => out.push(byPt[k]));
+  return out;
+}
+
+/* Drive the stops in the order given and add the legs up — no nearest
+   neighbour, no 2-opt. Same shape as tour() so everything downstream is none
+   the wiser, and the same treatment of a leg we have not bought: skipped and
+   counted, so one unpriced hop cannot turn the whole total into Infinity. */
+function walk(order){
+  const path = [KITCHEN, ...order];
+  let km = 0, min = 0, gaps = 0;
+  for (let k = 0; k < path.length - 1; k++){
+    const l = roadPair(path[k], path[k+1]);
+    if (isFinite(l.km)){ km += l.km; min += l.min; } else gaps++;
+  }
+  return { km, min, gaps, last: path[path.length-1], order: order.slice() };
+}
+
 /* Local search measures the same route composition many times over, and each
    measure runs a 2-opt. Cache on the exact set of points plus the inputs that
-   change the answer. */
+   change the answer.
+
+   The hand order has to be part of that key. Without it the sorted point list
+   is identical however the stops are arranged, so two different runs collided
+   on one cache entry and dragging a client handed back the figure for the run
+   you had before. */
 let _mCache = new Map(), _mStamp = '';
-function measureKey(rows){
-  return uniqPts(rows).map(ptKey).sort().join('|') + '#' + rows.length;
+function measureKey(rows, fixed){
+  return uniqPts(rows).map(ptKey).sort().join('|') + '#' + rows.length
+       + (fixed && fixed.length ? '@' + fixed.join('>') : '');
 }
-function measure(rows){
+function measure(rows, fixed){
   const stamp = num('stopMin') + ',' + num('maxP') + ',' + num('maxTotKm') + ',' + num('maxMin')
               + ',' + num('hopKm') + ',' + Object.keys(roadCache).length;
   if (stamp !== _mStamp){ _mCache = new Map(); _mStamp = stamp; }
-  const k = measureKey(rows);
+  const k = measureKey(rows, fixed);
   const hit = _mCache.get(k);
   if (hit) return hit;
-  const v = measureRaw(rows);
+  const v = measureRaw(rows, fixed);
   if (_mCache.size < 4000) _mCache.set(k, v);
   return v;
 }
 
-function measureRaw(rows){
+/* fixed = the ptKeys of a route somebody has reordered by hand. Given one, the
+   run is measured along the order drawn instead of the order the optimiser
+   would pick. Called without it — which is every call the packer makes while
+   it is still deciding who travels with whom — nothing changes: those are
+   hypothetical groupings, and the right question for them remains "what would
+   this cost driven well". */
+function measureRaw(rows, fixed){
   const pts = uniqPts(rows);
-  const t = tour(pts);
+  const t = (fixed && fixed.length) ? walk(fixedOrder(rows, fixed)) : tour(pts);
   const stop = rows.length * num('stopMin');
 
   /* Two longest-hop figures, and the difference matters. maxLeg counts the
@@ -2145,7 +2184,7 @@ function paintDaySnap(date){
     const built = snap.routes.map(r=>{
       const rows = r.rows.map(k=>by[k]).filter(Boolean);
       if (rows.length !== r.rows.length) throw new Error('client list moved');
-      return Object.assign({}, r, { rows:rows, m: measure(rows) });
+      return Object.assign({}, r, { rows:rows, m: measure(rows, r.manualOrder) });
     });
 
     routes       = built;
@@ -2783,7 +2822,7 @@ function manualSplit(ri){
   const stay = r.rows.filter(x=>!picked.includes(x.phone));
   if (!stay.length){ setStatus('That would empty the route.'); return; }
   routes.splice(ri, 1,
-    { ...r, rows:stay, m:measure(stay) },
+    { ...r, rows:stay, m:measure(stay, r.manualOrder) },
     { name:r.name+'-b', rows:out, slot:r.slot, kind:r.kind,
       agent:'', agentPhone:'', m:measure(out) });
   clearPicks();
@@ -2812,7 +2851,7 @@ function removeClient(ri, phone){
   if (idx < 0) return;
   unassigned.push(r.rows[idx]);
   r.rows.splice(idx,1);
-  if (!r.rows.length) routes.splice(ri,1); else r.m = measure(r.rows);
+  if (!r.rows.length) routes.splice(ri,1); else r.m = measure(r.rows, r.manualOrder);
   renumber(); render();
 }
 
@@ -2845,14 +2884,14 @@ function addClient(ri, key){
       if (j >= 0){
         routes[i].rows.splice(j,1);
         if (!routes[i].rows.length){ routes.splice(i,1); if (i < ri) ri--; }
-        else routes[i].m = measure(routes[i].rows);
+        else routes[i].m = measure(routes[i].rows, routes[i].manualOrder);
         break;
       }
     }
   }
 
   routes[ri].rows.push(c);
-  routes[ri].m = measure(routes[ri].rows);
+  routes[ri].m = measure(routes[ri].rows, routes[ri].manualOrder);
   renumber(); render();
 }
 
@@ -3072,7 +3111,7 @@ function go(mode, slot){
 
 /* chrome shared by every screen */
 function renderChrome(){
-  routes.forEach(r=>{ r.m = measure(r.rows); });
+  routes.forEach(r=>{ r.m = measure(r.rows, r.manualOrder); });
 
   const totP  = routes.reduce((s,r)=>s+r.m.parcels,0);
   const totKm = routes.reduce((s,r)=>s+r.m.km,0);
@@ -4077,12 +4116,12 @@ function doMerge(a, b){
      so it is dropped. measure() then works out the driving order itself —
      inDriveOrder is a render helper and does not belong here. */
   B.manualOrder = null;
-  B.m = measure(B.rows);
+  B.m = measure(B.rows, B.manualOrder);
 
   if (partial){
     A.rows = stay;
     A.manualOrder = null;
-    A.m = measure(stay);
+    A.m = measure(stay, A.manualOrder);
   } else {
     routes.splice(a, 1);
     renumber();
@@ -4117,7 +4156,7 @@ async function reoptimise(ri){
     await measureLegs(need);
     busy(false);
   }
-  r.m = measure(r.rows);
+  r.m = measure(r.rows, r.manualOrder);
   render();
   setStatus(r.name + ' re-ordered — ' + km1(r.m.km) + ' km, ' + Math.round(r.m.total) + ' min.');
 }
